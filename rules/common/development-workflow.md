@@ -113,6 +113,22 @@ Stop. Do not start the next fix until the premise is written down and tested.
 
 This is not a redesign around a new requirement. It questions a fact the current fix loop assumes. It is also not [Prove It Works](#prove-it-works), which checks that a claimed fix is real. This checks that the next fix is aimed at the right fact.
 
+## Log Decisions
+
+The Staksmith `session-end` hook writes a per-session decision log to `docs/audit/sessions/<date>--<session-id>.md` in whatever repo the work targeted. It is reviewable in place, like an ADR, and the commit hash in its front-matter links to the diff. The hook does not infer anything: the log is built only from markers you author during the session, so a session that emits none produces no record.
+
+Emit a marker the moment you settle a non-obvious choice or answer a question that shapes the work. Use HTML comments, which stay invisible in rendered markdown so they do not clutter your reply:
+
+```
+<!-- decision: chose agent-authored markers over an LLM summary; deterministic, no per-session token cost -->
+<!-- answered: should the write live in session-start? -> no, decisions only exist at session end -->
+```
+
+- **`decision:`** records a choice and its reason. One marker per decision.
+- **`answered:`** records a question you resolved and the answer, as `question -> answer`.
+
+Keep each marker to a single line; the hook collapses inner whitespace. Log the decisions worth revisiting later (a trade-off between real alternatives, a scope cut, a design fork), not routine mechanical steps. Never put secrets, credentials, or raw file contents in a marker: the target repo may be public, which is also why the log deliberately excludes the tool-call transcript and the list of files changed.
+
 ## Feature Implementation Workflow
 
 0. **Research & Reuse** _(mandatory before any new implementation)_
