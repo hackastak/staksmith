@@ -807,6 +807,14 @@
     "product-pipeline": {
       "description": "Manage product calendar and launches - view pipeline status, schedule releases, track revenue, and get recommendations on what to work on next.",
       "template": "{file:commands/product-pipeline.md}\n\n$ARGUMENTS"
+    },
+    "digest": {
+      "description": "Triage saved blog clippings in 0. Inbox/Clippings/ into one of five verdicts (Kill/Harvest/Fact-update/Extract/Signal), so only genuinely new ideas earn a full note. Keys off delta, not format. Feeds the 5. Notes/ atomic layer and the Positions stance layer, auto-kills commodity with a logged reason, and surfaces blog/product/skill opportunities. Use at weekly close or when Clippings accumulate.",
+      "template": "{file:commands/digest.md}\n\n$ARGUMENTS"
+    },
+    "project-triage": {
+      "description": "Run the Finish Line Test and the four-burner WIP cap over 1. Projects/ and 2. Areas/, then report which \"projects\" are really areas, which are stalled (14-day verdict due), whether the active count is over the burner cap, and which areas have no floor. Read-and-recommend only — it never pauses, kills, archives, or moves anything; the verdict stays the user's. Use at weekly close or before a planning cycle.",
+      "template": "{file:commands/project-triage.md}\n\n$ARGUMENTS"
     }
   },
   "permission": {
