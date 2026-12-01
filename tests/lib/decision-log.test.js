@@ -1,8 +1,8 @@
 /**
  * Tests for scripts/lib/decision-log.js
  *
- * Covers marker extraction (the agent-authored content source), target-repo
- * resolution, record rendering, and the full write path into a temp git repo.
+ * Covers the append-as-you-go model: text normalization, target-repo
+ * resolution, parse/render round-trips, and the append path into a temp repo.
  *
  * Run with: node tests/lib/decision-log.test.js
  */
@@ -15,7 +15,6 @@ const { spawnSync } = require('child_process');
 
 const dlog = require('../../scripts/lib/decision-log');
 
-// Test helper
 let passed = 0;
 let failed = 0;
 function test(name, fn) {
@@ -36,118 +35,26 @@ function mkTmpDir(prefix) {
 
 function gitInit(dir) {
   spawnSync('git', ['init'], { cwd: dir, stdio: 'pipe' });
-}
-
-// Build a Claude Code JSONL transcript from simple entries
-function jsonl(entries) {
-  return entries.map(e => JSON.stringify(e)).join('\n') + '\n';
+  spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-m', 'init'], {
+    cwd: dir,
+    stdio: 'pipe'
+  });
 }
 
 console.log('decision-log:');
 
-// --- marker scanning --------------------------------------------------------
+// --- text + helpers ---------------------------------------------------------
 
-test('scanMarkers extracts decisions and answered questions', () => {
-  const text =
-    'prose <!-- decision: chose A over B --> more\n' +
-    '<!-- answered: should we split? -> yes, 6 tasks -->';
-  const { decisions, questions } = dlog.scanMarkers(text);
-  assert.deepStrictEqual(decisions, ['chose A over B']);
-  assert.deepStrictEqual(questions, ['should we split? -> yes, 6 tasks']);
-});
-
-test('matchMarkers collapses inner whitespace and drops empty markers', () => {
-  const text = '<!-- decision:   chose\n   X   over   Y   --> <!-- decision:   -->';
-  const got = dlog.matchMarkers(text, dlog.DECISION_RE);
-  assert.deepStrictEqual(got, ['chose X over Y']);
-});
-
-test('matchMarkers is case-insensitive and does not mutate shared regex state', () => {
-  const text = '<!-- DECISION: first --> <!-- decision: second -->';
-  // Run twice to confirm lastIndex is not carried across calls
-  assert.deepStrictEqual(dlog.matchMarkers(text, dlog.DECISION_RE), ['first', 'second']);
-  assert.deepStrictEqual(dlog.matchMarkers(text, dlog.DECISION_RE), ['first', 'second']);
-});
-
-test('scanMarkers returns empty arrays for text with no markers', () => {
-  const { decisions, questions } = dlog.scanMarkers('just prose, no markers here');
-  assert.deepStrictEqual(decisions, []);
-  assert.deepStrictEqual(questions, []);
-});
-
-// --- transcript extraction --------------------------------------------------
-
-test('collectAssistantText ignores user messages and tool_use blocks', () => {
-  const transcript = jsonl([
-    { type: 'user', message: { role: 'user', content: 'ignore me <!-- decision: user marker -->' } },
-    {
-      type: 'assistant',
-      message: {
-        role: 'assistant',
-        content: [
-          { type: 'text', text: 'real <!-- decision: agent marker -->' },
-          { type: 'tool_use', name: 'Edit', input: { file_path: '/x' } }
-        ]
-      }
-    }
-  ]);
-  const text = dlog.collectAssistantText(transcript);
-  assert.ok(text.includes('agent marker'));
-  assert.ok(!text.includes('user marker'));
-});
-
-test('extractFromTranscript only honors markers the assistant authored', () => {
-  const transcript = jsonl([
-    { type: 'user', message: { role: 'user', content: '<!-- decision: from the user -->' } },
-    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '<!-- decision: from the agent -->' }] } }
-  ]);
-  const { decisions } = dlog.extractFromTranscript(transcript);
-  assert.deepStrictEqual(decisions, ['from the agent']);
-});
-
-test('extractFromTranscript tolerates malformed JSONL lines', () => {
-  const transcript =
-    'not json\n' +
-    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '<!-- decision: survived -->' }] } }) +
-    '\n{ broken\n';
-  const { decisions } = dlog.extractFromTranscript(transcript);
-  assert.deepStrictEqual(decisions, ['survived']);
-});
-
-// --- record rendering -------------------------------------------------------
-
-test('buildDecisionRecord renders front-matter and both sections', () => {
-  const md = dlog.buildDecisionRecord({
-    sessionId: 'abc123',
-    start: '2026-11-30 10:00:00',
-    end: '2026-11-30 10:30:00',
-    commit: 'deadbeef',
-    decisions: ['chose markers over LLM summary'],
-    questions: ['break it down? -> yes']
-  });
-  assert.ok(md.startsWith('---\n'));
-  assert.ok(md.includes('session_id: abc123'));
-  assert.ok(md.includes('start: 2026-11-30 10:00:00'));
-  assert.ok(md.includes('end: 2026-11-30 10:30:00'));
-  assert.ok(md.includes('commit: deadbeef'));
-  assert.ok(md.includes('## Decisions\n- chose markers over LLM summary'));
-  assert.ok(md.includes('## Questions answered\n- break it down? -> yes'));
-  // Must NOT carry a tool/action transcript or files-changed section
-  assert.ok(!/files? changed/i.test(md));
-  assert.ok(!/tools? used/i.test(md));
-});
-
-test('buildDecisionRecord uses "unknown" for a missing commit', () => {
-  const md = dlog.buildDecisionRecord({ sessionId: 's', start: 'a', end: 'b', commit: null, decisions: ['d'], questions: [] });
-  assert.ok(md.includes('commit: unknown'));
+test('normalizeText collapses whitespace and trims', () => {
+  assert.strictEqual(dlog.normalizeText('  chose\n   X   over Y  '), 'chose X over Y');
+  assert.strictEqual(dlog.normalizeText('   '), '');
+  assert.strictEqual(dlog.normalizeText(undefined), '');
 });
 
 test('recordPath lands under docs/audit/sessions and sanitizes the id', () => {
-  const p = dlog.recordPath('/repo', '2026-11-30', 'weird/id:1');
-  assert.strictEqual(p, path.join('/repo', 'docs', 'audit', 'sessions', '2026-11-30--weird-id-1.md'));
+  const p = dlog.recordPath('/repo', '2026-11-30', 'feature/x:1');
+  assert.strictEqual(p, path.join('/repo', 'docs', 'audit', 'sessions', '2026-11-30--feature-x-1.md'));
 });
-
-// --- write path -------------------------------------------------------------
 
 test('resolveTargetRepo returns null outside a git repo', () => {
   const dir = mkTmpDir('dlog-nongit-');
@@ -158,96 +65,149 @@ test('resolveTargetRepo returns null outside a git repo', () => {
   }
 });
 
-test('writeDecisionRecord no-ops cleanly outside a git repo', () => {
+test('resolveBranch returns the branch inside a committed repo', () => {
+  const dir = mkTmpDir('dlog-branch-');
+  gitInit(dir);
+  try {
+    const branch = dlog.resolveBranch(dir);
+    assert.ok(typeof branch === 'string' && branch.length > 0);
+    assert.notStrictEqual(branch, 'HEAD');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// --- parse / render ---------------------------------------------------------
+
+test('renderRecord renders bare headings for empty sections', () => {
+  const md = dlog.renderRecord({ meta: { session_id: 's', start: 'a', start_commit: 'c', last_updated: 'a' } });
+  assert.ok(md.includes('## Decisions\n'));
+  assert.ok(md.includes('## Questions answered\n'));
+  // no placeholder bullets that would reparse as entries
+  assert.ok(!md.includes('- '));
+});
+
+test('parseRecord reads front-matter and bullets, ignores prose', () => {
+  const md = [
+    '---',
+    'session_id: s1',
+    'start: 2026-11-30 10:00:00',
+    'start_commit: abc',
+    'last_updated: 2026-11-30 10:05:00',
+    '---',
+    '',
+    '## Decisions',
+    '',
+    '- chose A',
+    'some prose that is not a bullet',
+    '- chose B',
+    '',
+    '## Questions answered',
+    '',
+    '- q1 -> a1',
+    ''
+  ].join('\n');
+  const rec = dlog.parseRecord(md);
+  assert.strictEqual(rec.meta.session_id, 's1');
+  assert.strictEqual(rec.meta.start_commit, 'abc');
+  assert.deepStrictEqual(rec.decisions, ['chose A', 'chose B']);
+  assert.deepStrictEqual(rec.questions, ['q1 -> a1']);
+});
+
+test('parseRecord(renderRecord(x)) round-trips', () => {
+  const rec = {
+    meta: { session_id: 's', start: 't0', start_commit: 'c0', last_updated: 't1' },
+    decisions: ['d1', 'd2'],
+    questions: ['q1 -> a1']
+  };
+  const rt = dlog.parseRecord(dlog.renderRecord(rec));
+  assert.strictEqual(rt.meta.session_id, 's');
+  assert.deepStrictEqual(rt.decisions, ['d1', 'd2']);
+  assert.deepStrictEqual(rt.questions, ['q1 -> a1']);
+});
+
+// --- append path ------------------------------------------------------------
+
+test('appendDecision rejects empty text', () => {
+  const res = dlog.appendDecision({ cwd: process.cwd(), sessionId: 's', dateStr: '2026-11-30', text: '   ' });
+  assert.strictEqual(res.written, false);
+  assert.strictEqual(res.reason, 'empty-text');
+});
+
+test('appendDecision no-ops cleanly outside a git repo', () => {
   const dir = mkTmpDir('dlog-nongit2-');
   try {
-    const res = dlog.writeDecisionRecord({
-      cwd: dir,
-      sessionId: 's1',
-      start: 'a',
-      end: 'b',
-      dateStr: '2026-11-30',
-      transcriptContent: jsonl([{ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '<!-- decision: x -->' }] } }])
-    });
+    const res = dlog.appendDecision({ cwd: dir, sessionId: 's', dateStr: '2026-11-30', text: 'x' });
     assert.strictEqual(res.written, false);
     assert.strictEqual(res.reason, 'not-a-git-repo');
+    assert.ok(!fs.existsSync(path.join(dir, 'docs')));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('writeDecisionRecord skips a session with no markers', () => {
-  const dir = mkTmpDir('dlog-nomark-');
+test('appendDecision creates the file with front-matter on first call', () => {
+  const dir = mkTmpDir('dlog-create-');
   gitInit(dir);
   try {
-    const res = dlog.writeDecisionRecord({
+    const res = dlog.appendDecision({
       cwd: dir,
-      sessionId: 's2',
-      start: 'a',
-      end: 'b',
+      sessionId: 'sess-1',
       dateStr: '2026-11-30',
-      transcriptContent: jsonl([{ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'no markers here' }] } }])
-    });
-    assert.strictEqual(res.written, false);
-    assert.strictEqual(res.reason, 'no-markers');
-    assert.ok(!fs.existsSync(path.join(dir, 'docs', 'audit', 'sessions')));
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('writeDecisionRecord writes the expected file and sections in a git repo', () => {
-  const dir = mkTmpDir('dlog-write-');
-  gitInit(dir);
-  try {
-    const transcript = jsonl([
-      { type: 'user', message: { role: 'user', content: 'do the thing' } },
-      {
-        type: 'assistant',
-        message: {
-          role: 'assistant',
-          content: [
-            { type: 'text', text: 'working <!-- decision: chose markers over LLM -->' },
-            { type: 'tool_use', name: 'Write', input: { file_path: '/x' } },
-            { type: 'text', text: '<!-- answered: break down? -> yes, 6 tasks -->' }
-          ]
-        }
-      }
-    ]);
-    const res = dlog.writeDecisionRecord({
-      cwd: dir,
-      sessionId: 'sess-xyz',
-      start: '2026-11-30 10:00:00',
-      end: '2026-11-30 10:30:00',
-      dateStr: '2026-11-30',
-      transcriptContent: transcript
+      text: '  chose   the CLI path  ',
+      now: '2026-11-30 10:00:00',
+      commit: 'c0ffee'
     });
     assert.strictEqual(res.written, true);
-    assert.strictEqual(res.decisions, 1);
-    assert.strictEqual(res.questions, 1);
-    assert.ok(fs.existsSync(res.path));
-    assert.ok(res.path.endsWith(path.join('docs', 'audit', 'sessions', '2026-11-30--sess-xyz.md')));
+    assert.strictEqual(res.kind, 'decision');
+    assert.strictEqual(res.count, 1);
+    assert.ok(res.path.endsWith(path.join('docs', 'audit', 'sessions', '2026-11-30--sess-1.md')));
 
     const body = fs.readFileSync(res.path, 'utf8');
-    assert.ok(body.includes('session_id: sess-xyz'));
-    assert.ok(body.includes('## Decisions\n- chose markers over LLM'));
-    assert.ok(body.includes('## Questions answered\n- break down? -> yes, 6 tasks'));
-    // The excluded content must not leak in
-    assert.ok(!body.includes('/x'));
-    assert.ok(!body.toLowerCase().includes('tool_use'));
+    assert.ok(body.includes('session_id: sess-1'));
+    assert.ok(body.includes('start: 2026-11-30 10:00:00'));
+    assert.ok(body.includes('start_commit: c0ffee'));
+    assert.ok(body.includes('last_updated: 2026-11-30 10:00:00'));
+    assert.ok(body.includes('## Decisions\n\n- chose the CLI path'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-// A dashboard-driven `claude -p` run reaches the same Stop hook with the same
-// transcript shape, so extraction is identical regardless of session origin.
-test('markers extract identically for a claude -p style transcript', () => {
-  const transcript = jsonl([
-    { role: 'assistant', content: '<!-- decision: headless run decision -->' }
-  ]);
-  const { decisions } = dlog.extractFromTranscript(transcript);
-  assert.deepStrictEqual(decisions, ['headless run decision']);
+test('appendDecision appends, preserves start/start_commit, updates last_updated', () => {
+  const dir = mkTmpDir('dlog-append-');
+  gitInit(dir);
+  try {
+    const common = { cwd: dir, sessionId: 'sess-2', dateStr: '2026-11-30' };
+    dlog.appendDecision({ ...common, text: 'first', now: '2026-11-30 10:00:00', commit: 'aaa' });
+    const res2 = dlog.appendDecision({ ...common, text: 'second', now: '2026-11-30 11:00:00', commit: 'bbb' });
+    assert.strictEqual(res2.count, 2);
+
+    const rec = dlog.parseRecord(fs.readFileSync(res2.path, 'utf8'));
+    assert.deepStrictEqual(rec.decisions, ['first', 'second']);
+    assert.strictEqual(rec.meta.start, '2026-11-30 10:00:00', 'start is preserved');
+    assert.strictEqual(rec.meta.start_commit, 'aaa', 'start_commit is preserved');
+    assert.strictEqual(rec.meta.last_updated, '2026-11-30 11:00:00', 'last_updated advances');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('appendDecision routes questions to the Questions section', () => {
+  const dir = mkTmpDir('dlog-q-');
+  gitInit(dir);
+  try {
+    const common = { cwd: dir, sessionId: 'sess-3', dateStr: '2026-11-30', commit: 'c' };
+    dlog.appendDecision({ ...common, text: 'a decision', now: '2026-11-30 10:00:00' });
+    dlog.appendDecision({ ...common, kind: 'question', text: 'split? -> yes', now: '2026-11-30 10:01:00' });
+    const res = dlog.appendDecision({ ...common, text: 'another decision', now: '2026-11-30 10:02:00' });
+
+    const rec = dlog.parseRecord(fs.readFileSync(res.path, 'utf8'));
+    assert.deepStrictEqual(rec.decisions, ['a decision', 'another decision']);
+    assert.deepStrictEqual(rec.questions, ['split? -> yes']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 console.log(`\n  ${passed} passed, ${failed} failed`);

@@ -11,8 +11,18 @@
 
 const path = require('path');
 const fs = require('fs');
-const { getSessionsDir, getDateString, getTimeString, getDateTimeString, getSessionIdShort, getProjectName, ensureDir, readFile, writeFile, runCommand, log } = require('../lib/utils');
-const { writeDecisionRecord } = require('../lib/decision-log');
+const {
+  getSessionsDir,
+  getDateString,
+  getTimeString,
+  getSessionIdShort,
+  getProjectName,
+  ensureDir,
+  readFile,
+  writeFile,
+  runCommand,
+  log
+} = require('../lib/utils');
 
 const SUMMARY_START_MARKER = '<!-- staksmith:SUMMARY:START -->';
 const SUMMARY_END_MARKER = '<!-- staksmith:SUMMARY:END -->';
@@ -43,7 +53,11 @@ function extractSessionSummary(transcriptPath) {
       if (entry.type === 'user' || entry.role === 'user' || entry.message?.role === 'user') {
         // Support both direct content and nested message.content (Claude Code JSONL format)
         const rawContent = entry.message?.content ?? entry.content;
-        const text = typeof rawContent === 'string' ? rawContent : Array.isArray(rawContent) ? rawContent.map(c => (c && c.text) || '').join(' ') : '';
+        const text = typeof rawContent === 'string'
+          ? rawContent
+          : Array.isArray(rawContent)
+            ? rawContent.map(c => (c && c.text) || '').join(' ')
+            : '';
         if (text.trim()) {
           userMessages.push(text.trim().slice(0, 200));
         }
@@ -162,13 +176,11 @@ function mergeSessionHeader(content, today, currentTime, metadata) {
 }
 
 async function main() {
-  // Parse stdin JSON to get transcript_path and session id
+  // Parse stdin JSON to get transcript_path
   let transcriptPath = null;
-  let sessionIdFromInput = null;
   try {
     const input = JSON.parse(stdinData);
     transcriptPath = input.transcript_path;
-    sessionIdFromInput = input.session_id || null;
   } catch {
     // Fallback: try env var for backwards compatibility
     transcriptPath = process.env.CLAUDE_TRANSCRIPT_PATH;
@@ -215,7 +227,10 @@ async function main() {
       const summaryBlock = buildSummaryBlock(summary);
 
       if (updatedContent.includes(SUMMARY_START_MARKER) && updatedContent.includes(SUMMARY_END_MARKER)) {
-        updatedContent = updatedContent.replace(new RegExp(`${escapeRegExp(SUMMARY_START_MARKER)}[\\s\\S]*?${escapeRegExp(SUMMARY_END_MARKER)}`), summaryBlock);
+        updatedContent = updatedContent.replace(
+          new RegExp(`${escapeRegExp(SUMMARY_START_MARKER)}[\\s\\S]*?${escapeRegExp(SUMMARY_END_MARKER)}`),
+          summaryBlock
+        );
       } else {
         // Migration path for files created before summary markers existed.
         updatedContent = updatedContent.replace(
@@ -241,28 +256,6 @@ async function main() {
 
     writeFile(sessionFile, template);
     log(`[SessionEnd] Created session file: ${sessionFile}`);
-  }
-
-  // Decision-Log: co-locate a decisions-only record in the repo the work
-  // targeted. Agent-authored markers only; no raw transcript or files-changed.
-  // No-ops cleanly outside a git repo or when the session logged no markers.
-  try {
-    const started = fs.existsSync(sessionFile) ? extractHeaderField(readFile(sessionFile) || '', 'Started') : null;
-    const result = writeDecisionRecord({
-      cwd: process.cwd(),
-      sessionId: sessionIdFromInput || shortId,
-      start: started ? `${today} ${started}` : getDateTimeString(),
-      end: getDateTimeString(),
-      dateStr: today,
-      transcriptContent: transcriptPath && fs.existsSync(transcriptPath) ? readFile(transcriptPath) : null
-    });
-    if (result.written) {
-      log(`[SessionEnd] Decision log written: ${result.path} ` + `(${result.decisions} decision(s), ${result.questions} question(s))`);
-    } else {
-      log(`[SessionEnd] Decision log skipped: ${result.reason}`);
-    }
-  } catch (err) {
-    log(`[SessionEnd] Decision log error: ${err.message}`);
   }
 
   process.exit(0);

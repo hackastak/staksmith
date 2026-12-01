@@ -65,6 +65,7 @@
     "schemas/",
     "scripts/ci/",
     "scripts/staksmith.js",
+    "scripts/log-decision.js",
     "scripts/hooks/",
     "scripts/lib/",
     "scripts/doctor.js",

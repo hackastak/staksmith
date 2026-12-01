@@ -115,19 +115,19 @@ This is not a redesign around a new requirement. It questions a fact the current
 
 ## Log Decisions
 
-The Staksmith `session-end` hook writes a per-session decision log to `docs/audit/sessions/<date>--<session-id>.md` in whatever repo the work targeted. It is reviewable in place, like an ADR, and the commit hash in its front-matter links to the diff. The hook does not infer anything: the log is built only from markers you author during the session, so a session that emits none produces no record.
+Staksmith keeps a per-session decision log at `docs/audit/sessions/<date>--<session-id>.md` in whatever repo the work targeted. It is reviewable in place, like an ADR, and records only the decisions you made and the questions you answered, never the tool-call transcript or the list of files changed. Capture is append-as-you-go: log each decision the moment you settle it, so the record grows live and nothing depends on a session-end step. This is a plain command, so it works the same under Claude Code, Cursor, OpenCode, and Codex.
 
-Emit a marker the moment you settle a non-obvious choice or answer a question that shapes the work. Use HTML comments, which stay invisible in rendered markdown so they do not clutter your reply:
+The moment you settle a non-obvious choice or answer a question that shapes the work, run:
 
 ```
-<!-- decision: chose agent-authored markers over an LLM summary; deterministic, no per-session token cost -->
-<!-- answered: should the write live in session-start? -> no, decisions only exist at session end -->
+staksmith log-decision "chose the append-via-CLI path over a session-end hook; one mechanism across all harnesses"
+staksmith log-decision --question "should this replace the hook, or run alongside it? -> replace, unify on one path"
 ```
 
-- **`decision:`** records a choice and its reason. One marker per decision.
-- **`answered:`** records a question you resolved and the answer, as `question -> answer`.
+- A bare call logs a **decision**: the choice and its reason, one per call.
+- `--question` logs an **answered question**, written as `question -> answer`.
 
-Keep each marker to a single line; the hook collapses inner whitespace. Log the decisions worth revisiting later (a trade-off between real alternatives, a scope cut, a design fork), not routine mechanical steps. Never put secrets, credentials, or raw file contents in a marker: the target repo may be public, which is also why the log deliberately excludes the tool-call transcript and the list of files changed.
+The command writes to the repo you are working in (it resolves the git root from the current directory), so it works from any repo under any harness. Inside the Staksmith repo itself, `node scripts/log-decision.js "..."` is equivalent. The command owns the file (find-or-create, front-matter, append), so never hand-edit the log. Log the decisions worth revisiting later: a trade-off between real alternatives, a scope cut, a design fork, not routine mechanical steps. Keep each entry to a single line. Never put secrets, credentials, or raw file contents in an entry: the target repo may be public, which is also why the log excludes the transcript and the files-changed list. Outside a git repo the command is a clean no-op.
 
 ## Feature Implementation Workflow
 

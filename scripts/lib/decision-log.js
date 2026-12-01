@@ -1,118 +1,59 @@
 /**
  * Decision-Log library
  *
- * Produces a per-session "decision log" record, co-located in the repo the
- * work targeted (like an ADR, reviewable in-place). The record captures ONLY
- * the decisions the agent made and the questions it answered during a session.
- * It deliberately excludes the tool-call/action transcript and the list of
- * files changed: git plus the commit hash in the front-matter are the link to
- * the diff, and a decisions-only summary avoids dumping raw context into a
- * possibly-public repo.
+ * Maintains a per-session "decision log" co-located in the repo the work
+ * targeted (like an ADR, reviewable in-place). The log captures ONLY the
+ * decisions the agent made and the questions it answered: it deliberately
+ * excludes the tool-call transcript and the list of files changed, so it is
+ * safe to keep in a possibly-public repo.
  *
- * Content source: agent-authored markers. During a session the agent emits
- * HTML-comment markers in its own messages:
+ * Capture is append-as-you-go and harness-agnostic: during a session the agent
+ * runs `scripts/log-decision.js` each time it settles a non-obvious choice, and
+ * that record grows live. There is no session-end hook and no transcript
+ * parsing, so the same mechanism works under Claude Code, Cursor, OpenCode, and
+ * Codex. This library owns the deterministic plumbing (git-root resolution,
+ * file path, parse/render) so the agent never hand-edits the file.
  *
- *   <!-- decision: chose X over Y because Z -->
- *   <!-- answered: should we break this down? -> yes, into 6 tasks -->
+ * File format (machine-managed; items are list bullets under fixed headings):
  *
- * This library greps those markers out of the session transcript and writes
- * them verbatim. There is no LLM call and no heuristic guessing: a session
- * with no markers produces no record.
+ *   ---
+ *   session_id: <id>
+ *   start: <YYYY-MM-DD HH:MM:SS>
+ *   start_commit: <hash|unknown>
+ *   last_updated: <YYYY-MM-DD HH:MM:SS>
+ *   ---
+ *
+ *   ## Decisions
+ *
+ *   - chose X over Y because Z
+ *
+ *   ## Questions answered
+ *
+ *   - should we split this? -> yes, 6 tasks
  *
  * Cross-platform (Windows, macOS, Linux).
  */
 
 const path = require('path');
-const { runCommand, ensureDir, writeFile } = require('./utils');
+const fs = require('fs');
+const { runCommand, ensureDir, writeFile, readFile, getDateTimeString } = require('./utils');
 
-const DECISION_RE = /<!--\s*decision:\s*([\s\S]*?)-->/gi;
-const ANSWERED_RE = /<!--\s*answered:\s*([\s\S]*?)-->/gi;
+const DECISIONS_HEADING = '## Decisions';
+const QUESTIONS_HEADING = '## Questions answered';
 
 /**
- * Pull every marker body matched by `re` out of a plain string.
- * Inner whitespace/newlines are collapsed to single spaces and trimmed;
- * empty markers are dropped.
+ * Collapse whitespace/newlines in a marker body to a single line and trim.
  * @param {string} text
- * @param {RegExp} re - a global regex with one capture group
- * @returns {string[]}
+ * @returns {string}
  */
-function matchMarkers(text, re) {
-  if (!text || typeof text !== 'string') return [];
-  const out = [];
-  // Clone the regex so callers can reuse the shared constants safely
-  // (global regexes carry lastIndex state).
-  const rx = new RegExp(re.source, re.flags);
-  let m;
-  while ((m = rx.exec(text)) !== null) {
-    const body = m[1].replace(/\s+/g, ' ').trim();
-    if (body) out.push(body);
-  }
-  return out;
-}
-
-/**
- * Scan a plain string for decision + answered markers.
- * @param {string} text
- * @returns {{ decisions: string[], questions: string[] }}
- */
-function scanMarkers(text) {
-  return {
-    decisions: matchMarkers(text, DECISION_RE),
-    questions: matchMarkers(text, ANSWERED_RE)
-  };
-}
-
-/**
- * Collect the agent's own text out of a Claude Code JSONL transcript.
- * Only assistant text blocks are considered, so a marker a user pastes in
- * does not land in the record.
- * @param {string} transcriptContent - raw JSONL
- * @returns {string} concatenated assistant text
- */
-function collectAssistantText(transcriptContent) {
-  if (!transcriptContent || typeof transcriptContent !== 'string') return '';
-  const parts = [];
-  for (const line of transcriptContent.split('\n')) {
-    if (!line.trim()) continue;
-    let entry;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue;
-    }
-
-    const isAssistant =
-      entry.type === 'assistant' ||
-      entry.role === 'assistant' ||
-      entry.message?.role === 'assistant';
-    if (!isAssistant) continue;
-
-    const rawContent = entry.message?.content ?? entry.content;
-    if (typeof rawContent === 'string') {
-      parts.push(rawContent);
-    } else if (Array.isArray(rawContent)) {
-      for (const block of rawContent) {
-        if (block && block.type === 'text' && typeof block.text === 'string') {
-          parts.push(block.text);
-        }
-      }
-    }
-  }
-  return parts.join('\n');
-}
-
-/**
- * Extract decision + answered markers from a transcript.
- * @param {string} transcriptContent - raw JSONL
- * @returns {{ decisions: string[], questions: string[] }}
- */
-function extractFromTranscript(transcriptContent) {
-  return scanMarkers(collectAssistantText(transcriptContent));
+function normalizeText(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 /**
  * Resolve the git root for the repo the session targeted.
- * @param {string} [cwd] - directory to resolve from (default: process.cwd())
+ * @param {string} [cwd]
  * @returns {string|null} absolute repo root, or null when not in a git repo
  */
 function resolveTargetRepo(cwd = process.cwd()) {
@@ -135,6 +76,19 @@ function getHeadCommit(cwd = process.cwd()) {
 }
 
 /**
+ * Current branch name for a repo, or null if unavailable/detached.
+ * @param {string} [cwd]
+ * @returns {string|null}
+ */
+function resolveBranch(cwd = process.cwd()) {
+  const result = runCommand('git rev-parse --abbrev-ref HEAD', { cwd });
+  if (!result.success) return null;
+  const branch = (result.output || '').trim();
+  if (!branch || branch === 'HEAD') return null; // detached
+  return branch;
+}
+
+/**
  * Destination path for a session's record inside the target repo.
  * @param {string} repoRoot
  * @param {string} dateStr - YYYY-MM-DD
@@ -147,99 +101,155 @@ function recordPath(repoRoot, dateStr, sessionId) {
 }
 
 /**
- * Render the record markdown: YAML front-matter + Decisions + Questions only.
+ * Parse an existing record file into its metadata and item lists.
+ * Tolerant: unknown front-matter keys are kept, non-bullet prose is ignored.
+ * @param {string} content
+ * @returns {{ meta: object, decisions: string[], questions: string[] }}
+ */
+function parseRecord(content) {
+  const meta = {};
+  const decisions = [];
+  const questions = [];
+  if (!content || typeof content !== 'string') {
+    return { meta, decisions, questions };
+  }
+
+  const fm = content.match(/^---\n([\s\S]*?)\n---/);
+  if (fm) {
+    for (const line of fm[1].split('\n')) {
+      const kv = line.match(/^([a-zA-Z0-9_]+):\s*(.*)$/);
+      if (kv) meta[kv[1]] = kv[2].trim();
+    }
+  }
+
+  let mode = null;
+  for (const line of content.split('\n')) {
+    if (line.startsWith('## ')) {
+      if (line.trim() === DECISIONS_HEADING) mode = 'decisions';
+      else if (line.trim() === QUESTIONS_HEADING) mode = 'questions';
+      else mode = null;
+      continue;
+    }
+    const bullet = line.match(/^-\s+(.*)$/);
+    if (bullet && mode === 'decisions') decisions.push(bullet[1].trim());
+    else if (bullet && mode === 'questions') questions.push(bullet[1].trim());
+  }
+
+  return { meta, decisions, questions };
+}
+
+/**
+ * Render a record from metadata + item lists. Empty sections render as a bare
+ * heading so that later appends stay clean (no placeholder bullets to re-parse).
  * @param {object} rec
- * @param {string} rec.sessionId
- * @param {string} rec.start - start datetime
- * @param {string} rec.end - end datetime
- * @param {string|null} rec.commit - HEAD commit hash
+ * @param {object} rec.meta - { session_id, start, start_commit, last_updated }
  * @param {string[]} rec.decisions
  * @param {string[]} rec.questions
  * @returns {string}
  */
-function buildDecisionRecord({ sessionId, start, end, commit, decisions = [], questions = [] }) {
+function renderRecord({ meta = {}, decisions = [], questions = [] }) {
   const fm = [
     '---',
-    `session_id: ${sessionId}`,
-    `start: ${start || 'unknown'}`,
-    `end: ${end || 'unknown'}`,
-    `commit: ${commit || 'unknown'}`,
+    `session_id: ${meta.session_id || 'unknown'}`,
+    `start: ${meta.start || 'unknown'}`,
+    `start_commit: ${meta.start_commit || 'unknown'}`,
+    `last_updated: ${meta.last_updated || meta.start || 'unknown'}`,
     '---',
     ''
   ].join('\n');
 
-  const decisionLines = decisions.length
-    ? decisions.map(d => `- ${d}`).join('\n')
-    : '- (none recorded)';
+  const section = (heading, items) =>
+    items.length ? `${heading}\n\n${items.map(i => `- ${i}`).join('\n')}\n` : `${heading}\n`;
 
-  const questionLines = questions.length
-    ? questions.map(q => `- ${q}`).join('\n')
-    : '- (none recorded)';
-
-  return `${fm}## Decisions\n${decisionLines}\n\n## Questions answered\n${questionLines}\n`;
+  return `${fm}\n${section(DECISIONS_HEADING, decisions)}\n${section(QUESTIONS_HEADING, questions)}`;
 }
 
 /**
- * Write a session's decision-log record into the target repo, if warranted.
+ * Append one decision or answered-question to a session's record, creating the
+ * file (with front-matter) on the first call of the session.
  *
- * No-ops cleanly (returns a reason, writes nothing) when:
- *   - the session is not inside a git repo, or
- *   - the transcript carried no decision/answered markers.
+ * No-ops cleanly (writes nothing, returns a reason) when the session is not
+ * inside a git repo, or when the text is empty.
  *
  * @param {object} opts
  * @param {string} [opts.cwd] - session working directory (default process.cwd())
- * @param {string} opts.sessionId
- * @param {string} opts.start - start datetime
- * @param {string} opts.end - end datetime
- * @param {string} opts.dateStr - YYYY-MM-DD for the filename
- * @param {string} opts.transcriptContent - raw JSONL transcript
- * @returns {{ written: boolean, path?: string, reason?: string, decisions?: number, questions?: number }}
+ * @param {string} opts.sessionId - stable per-session id (names the file)
+ * @param {string} opts.dateStr - YYYY-MM-DD for the filename + front-matter
+ * @param {('decision'|'question')} [opts.kind] - which section (default 'decision')
+ * @param {string} opts.text - the single-line entry
+ * @param {string} [opts.now] - timestamp override (testing)
+ * @param {string|null} [opts.commit] - start-commit override (testing)
+ * @returns {{ written: boolean, path?: string, reason?: string, kind?: string, count?: number }}
  */
-function writeDecisionRecord(opts = {}) {
+function appendDecision(opts = {}) {
   const {
     cwd = process.cwd(),
     sessionId,
-    start,
-    end,
     dateStr,
-    transcriptContent
+    kind = 'decision',
+    text,
+    now,
+    commit
   } = opts;
+
+  const entry = normalizeText(text);
+  if (!entry) {
+    return { written: false, reason: 'empty-text' };
+  }
 
   const repoRoot = resolveTargetRepo(cwd);
   if (!repoRoot) {
     return { written: false, reason: 'not-a-git-repo' };
   }
 
-  const { decisions, questions } = extractFromTranscript(transcriptContent);
-  if (decisions.length === 0 && questions.length === 0) {
-    return { written: false, reason: 'no-markers' };
+  const dest = recordPath(repoRoot, dateStr, sessionId);
+  const stamp = now || getDateTimeString();
+
+  let record;
+  if (fs.existsSync(dest)) {
+    record = parseRecord(readFile(dest) || '');
+    // Preserve the original start + start_commit; refresh last_updated below.
+    if (!record.meta.session_id) record.meta.session_id = sessionId;
+    if (!record.meta.start) record.meta.start = stamp;
+    if (!record.meta.start_commit) {
+      record.meta.start_commit = (commit !== undefined ? commit : getHeadCommit(cwd)) || 'unknown';
+    }
+  } else {
+    record = {
+      meta: {
+        session_id: sessionId,
+        start: stamp,
+        start_commit: (commit !== undefined ? commit : getHeadCommit(cwd)) || 'unknown'
+      },
+      decisions: [],
+      questions: []
+    };
   }
 
-  const commit = getHeadCommit(cwd);
-  const dest = recordPath(repoRoot, dateStr, sessionId);
-  const body = buildDecisionRecord({ sessionId, start, end, commit, decisions, questions });
+  record.meta.last_updated = stamp;
+  if (kind === 'question') record.questions.push(entry);
+  else record.decisions.push(entry);
 
   ensureDir(path.dirname(dest));
-  writeFile(dest, body);
+  writeFile(dest, renderRecord(record));
 
   return {
     written: true,
     path: dest,
-    decisions: decisions.length,
-    questions: questions.length
+    kind: kind === 'question' ? 'question' : 'decision',
+    count: kind === 'question' ? record.questions.length : record.decisions.length
   };
 }
 
 module.exports = {
-  DECISION_RE,
-  ANSWERED_RE,
-  matchMarkers,
-  scanMarkers,
-  collectAssistantText,
-  extractFromTranscript,
+  DECISIONS_HEADING,
+  QUESTIONS_HEADING,
+  normalizeText,
   resolveTargetRepo,
   getHeadCommit,
+  resolveBranch,
   recordPath,
-  buildDecisionRecord,
-  writeDecisionRecord
+  parseRecord,
+  renderRecord,
+  appendDecision
 };
