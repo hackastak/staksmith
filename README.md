@@ -722,6 +722,16 @@ staksmith is meant to be a community resource. If you have:
 
 Please contribute! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
+### Workflow
+
+The backlog lives in **[GitHub Issues](https://github.com/hackastak/staksmith/issues)**. Each issue is worked on its own branch and closed by a PR.
+
+1. Pick an open issue (labels: `must-have`, `nice-to-have`, `upstream-port`, `vault-idea`, `port-candidate`, `priority-*`, `deferred`, `watch`, `blocked`).
+2. Branch from `main`: `<type>/<issue#>-<slug>`, e.g. `feat/4-pr-skill`.
+3. Open a PR with `Closes #<n>` so merging closes the issue.
+
+New work goes in as an issue first.
+
 ### Ideas for contributions
 
 - Language-specific skills (C#, Kotlin) — Go, Python, Rust, Swift, C++, and TypeScript already included
