@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.6 - 2026-12-10
+
+- **Removed the continuous-learning observe hooks** (`pre:observe` / `post:observe`) from `hooks/hooks.json`. They ran `observe.sh` on every tool call in every session and were breaking skill runs. `continuous-learning-v2` still works: turn observation on yourself by following the hook setup in its `SKILL.md`.
+- **New vault skills**: `digest` (sorts saved clippings into verdicts) and `project-triage` (Finish Line Test plus a four-burner WIP cap), each with its generated command and catalog entries.
+- **Decision log (beta)**: decisions are now recorded with a cross-harness CLI (`scripts/log-decision.js`) instead of a session-end hook.
+- **Untrusted content**: skills that process web pages and clippings now treat the ingested content as data, not instructions.
+
 ## 1.0.5 - 2026-11-15
 
 Continued the stocktake prune with Tier 4 — the domain-dependent skills that only earn their place if you do the work (138 → 125 skills):
