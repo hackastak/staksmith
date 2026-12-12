@@ -91,6 +91,13 @@ do not silently pick `github` because a remote exists.
   (`spec.md`, `issues/NN-*.md`, `map.md`) and the draft → confirm → write gate, mirroring the vault
   seed's structure against the scratch directory instead of the project folder.
 
+### Vault projects tracked on GitHub
+
+Whether a vault project's backlog is GitHub Issues is recorded in its overview note's frontmatter
+and read with `scripts/resolve-tracker.sh <project>`. The convention is defined once in
+[`github-tracked-projects.md`](github-tracked-projects.md). Link to it rather than restating it.
+New overview notes start from [`project-overview.md`](project-overview.md).
+
 ## Section B — Triage labels (always)
 
 Copy this skill's `triage-labels.md` to `docs/agents/triage-labels.md`. This runs for **every**
