@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Design experiment: own the checks, not the guidance** ([#94](https://github.com/hackastak/staksmith/issues/94)). New design doc `docs/OWN-THE-CHECKS.md` (hypothesis, evidence, 2026-12-16 baseline, go/no-go criteria). `CLAUDE.md` gains a Design Direction section for contributors; the README notes the direction is under test. No behavior changes.
+
 ## 1.0.6 - 2026-12-10
 
 - **Removed the continuous-learning observe hooks** (`pre:observe` / `post:observe`) from `hooks/hooks.json`. They ran `observe.sh` on every tool call in every session and were breaking skill runs. `continuous-learning-v2` still works: turn observation on yourself by following the hook setup in its `SKILL.md`.

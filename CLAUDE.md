@@ -49,6 +49,15 @@ The project is organized into several core components:
 - Skill format: Markdown with clear sections for when to use, how it works, examples
 - Hook format: JSON with matcher conditions and command/notification hooks
 
+## Design Direction (experiment)
+
+We are testing whether Staksmith should ship **checks** more than **guidance**. See `docs/OWN-THE-CHECKS.md` and issue #94. Until #94 closes, apply these when adding or changing things:
+
+- **A repeated, detectable mistake gets a check, not more prose.** Prefer a hook, lint rule or test over a new instruction line.
+- **A check must not be editable by the change it judges.** Do not let a skill or hook read its rules from the branch under review.
+- **Say what kind of skill it is.** In the PR description, state whether a new skill is *uplift* (makes up for a model gap, expected to fade) or *preference* (encodes our conventions). Uplift skills need an eval before they ship.
+- **Keep skills compact.** Long, comprehensive skills showed almost no gain in published evals.
+
 ## Contributing
 
 Follow the formats in CONTRIBUTING.md:

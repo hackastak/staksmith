@@ -472,6 +472,8 @@ Copy the MCP servers you want from `mcp-configs/mcp-servers.json` into your `~/.
 
 ## 🎯 Key Concepts
 
+> **Direction under test:** guidance (skills, prompts) seems to lose value as models improve, while checks (hooks and gates the agent can't skip) do not. We're measuring this on Staksmith's own catalog before changing anything. See [docs/OWN-THE-CHECKS.md](docs/OWN-THE-CHECKS.md) and [#94](https://github.com/hackastak/staksmith/issues/94).
+
 ### Agents
 
 Subagents handle delegated tasks with limited scope. Example:
