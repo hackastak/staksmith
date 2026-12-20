@@ -625,7 +625,7 @@
       "template": "{file:commands/security-review.md}\n\n$ARGUMENTS"
     },
     "security-scan": {
-      "description": "Audit a whole codebase for security vulnerabilities inline, without delegating to an agent — secrets, injection, authn/authz, SSRF, unsafe crypto, dependency CVEs, license/SBOM compliance, and the OWASP Top 10. Read-only. Use to security-review an unfamiliar repo, or when the user says 'security scan', 'audit this for security', 'check licenses', or invokes '/security-scan'.",
+      "description": "Audit a whole codebase — or just one GitHub PR or branch diff — for security vulnerabilities inline, without delegating to an agent — secrets, injection, authn/authz, SSRF, unsafe crypto, dependency CVEs, license/SBOM compliance, and the OWASP Top 10. Read-only. Use to security-review an unfamiliar repo or a PR before merge, or when the user says 'security scan', 'audit this for security', 'security review PR 123', 'check licenses', or invokes '/security-scan'.",
       "template": "{file:commands/security-scan.md}\n\n$ARGUMENTS"
     },
     "setup-hackastak": {

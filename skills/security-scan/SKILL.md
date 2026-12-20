@@ -1,11 +1,11 @@
 ---
 name: security-scan
-description: "Audit a whole codebase for security vulnerabilities inline, without delegating to an agent — secrets, injection, authn/authz, SSRF, unsafe crypto, dependency CVEs, license/SBOM compliance, and the OWASP Top 10. Read-only. Use to security-review an unfamiliar repo, or when the user says 'security scan', 'audit this for security', 'check licenses', or invokes '/security-scan'."
+description: "Audit a whole codebase — or just one GitHub PR or branch diff — for security vulnerabilities inline, without delegating to an agent — secrets, injection, authn/authz, SSRF, unsafe crypto, dependency CVEs, license/SBOM compliance, and the OWASP Top 10. Read-only. Use to security-review an unfamiliar repo or a PR before merge, or when the user says 'security scan', 'audit this for security', 'security review PR 123', 'check licenses', or invokes '/security-scan'."
 category: "Code Review & Quality"
 origin: Hackastak
 ---
 
-Run a **security audit of the codebase as it stands** — the whole repo by default, not a diff — and do it **inline in this context**, without spawning the `security-reviewer` agent. This is the security-focused sibling of `code-review`: same severity ladder, same anchored-report format, but every dimension is a security dimension and the default unit is the entire repository, so it works on code you've never seen.
+Run a **security audit of the codebase as it stands** — the whole repo by default, or one PR or branch diff in **change mode** (§6) — and do it **inline in this context**, without spawning the `security-reviewer` agent. This is the security-focused sibling of `code-review`: same severity ladder, same anchored-report format, but every dimension is a security dimension and the default unit is the entire repository, so it works on code you've never seen.
 
 This is **read-only inspection**: never modify files, never commit, never push, never post anywhere. Read, run read-only tooling, and report.
 
@@ -17,7 +17,7 @@ This is **read-only inspection**: never modify files, never commit, never push, 
 | `code-review` | all code on the current branch | inline | before push / PR — all six dimensions |
 | `review-github-pr` | an existing GitHub PR | inline | reviewing a PR |
 | `security-reviewer` (agent) | whatever you point it at | subagent | delegated, isolates context |
-| **`security-scan`** | **the whole repo (or a scope you name)** | **inline** | **security-auditing a codebase without a subagent** |
+| **`security-scan`** | **the whole repo, a scope you name, or one PR / branch diff** | **inline** | **deep security pass, without a subagent** |
 
 Reach for `security-scan` when you want a deep single-axis security pass but want it **in the main context** — so the findings, the code, and the follow-up conversation stay in one place. Reach for the `security-reviewer` agent instead when you want the scan to run in isolation and hand back only a report.
 
@@ -29,7 +29,16 @@ By default the unit is **the entire repository**. Establish the surface before r
 - Identify languages and package ecosystems from manifest files (`package.json`, `pyproject.toml`/`requirements*.txt`, `Cargo.toml`, `go.mod`, `Gemfile`, `composer.json`, `pom.xml`, `*.csproj`).
 - Locate the high-risk surface first, since that's where you'll spend your attention: auth, API/route handlers, DB access, file uploads, payments, webhooks, deserialization, subprocess/shell calls, template rendering, and anywhere `.env`/secrets are read.
 
-If the user named a narrower scope (a directory, a service, "just the API"), honour it and say so at the top of the report. `security-scan` can also run over a diff — if the user asks to scan only what a branch changed, use `git diff --name-only <base>...HEAD` as the file list, but keep reading each file's neighbours since a vulnerability's fix often lives outside the diff.
+Pick the mode from the arguments:
+
+| Argument | Mode | Unit |
+|---|---|---|
+| none | repo | whole repository |
+| a path (`apps/api`) | repo, scoped | that directory — say so at the top of the report |
+| `pr <num>` / `#<num>` / a PR URL | **change** | that GitHub PR — follow §6 |
+| `diff <base>` | **change** | current branch vs `<base>` — follow §6 |
+
+In change mode, §§2–5 still apply with the overrides in §6.
 
 Only read-only git here: `git ls-files`, `git log`, `git diff`, `git show`, `git status`. Never anything that mutates the tree, index, or refs.
 
@@ -155,9 +164,41 @@ One paragraph, 2–4 sentences.>
 - Some findings have no single location — a missing security header across the app, an absent rate-limiting layer, secrets that need rotating. Give them the same tiers and budget with a header naming the subject (`#### App-level: no rate limiting on auth endpoints`). But **if it can be anchored, anchor it** to the worst example with a count. **Never invent a plausible `file:line`** to satisfy the template — an anchorless header is always correct, a fabricated citation is always fatal.
 - Omit any empty section rather than printing "(none)".
 
+## 6. Change mode (a PR or a branch diff)
+
+The unit is **the change**, not the repo. You still walk all eleven dimensions, but a finding must be caused by the change to block it.
+
+**Pin the change.**
+
+- PR: `gh pr view <num> --json number,title,url,baseRefName,headRefName,baseRefOid,headRefOid,files,isDraft`, then `git fetch origin pull/<num>/head` (writes only to the object store and `FETCH_HEAD`). Use the concrete `baseRefOid`/`headRefOid` SHAs, never symbolic refs.
+- Branch diff: `BASE=$(git merge-base <base> HEAD)`, `HEAD_SHA=$(git rev-parse HEAD)`.
+- Changed files: `git diff --name-status <BASE> <HEAD>`. Read code as `git show <HEAD>:<path>` — **never** the working tree in PR mode, since the user may be on another branch. Never `git checkout`/`gh pr checkout`.
+
+**Posture comes from base, not head.** Read §2's security config (`.gitignore`, `.gitleaks.toml`, `.semgrep.yml`, CI security jobs, Dependabot, `CODEOWNERS`) with `git show <BASE>:<path>`. The change must not set the rules it is judged by. A change that **weakens** any of these files — an ignore rule removed, a scanner rule disabled, a security CI job deleted or made non-blocking — is itself a finding, usually Major.
+
+**Tooling, scoped to the change.**
+
+- Secrets: `gitleaks git --log-opts="<BASE>..<HEAD>"` (older gitleaks: `gitleaks detect --log-opts=...`). This also catches a secret added in one commit and removed in a later one, which is still leaked. Fallback: run the §3 grep over the `+` lines of `git diff <BASE> <HEAD>`.
+- Dependencies: only when a manifest or lockfile changed. Diff it and list added or bumped packages. Run the auditor and license reader on the head tree exported to the scratchpad: `git archive <HEAD> | tar -x -C <scratch>/head`. That is read-only for the repo. Report only advisories and license changes the change introduced.
+- SAST: run against the exported head tree, limited to the changed files.
+
+**Read past the diff.** Trust boundaries cross it. For each changed handler, query, or call to a dangerous sink, read its callers and callees at `<HEAD>`. A new route needs its auth middleware checked even when the middleware file is untouched.
+
+**Attribute before severity.** Check every finding against base (`git show <BASE>:<path> | grep -n '<symbol>'`):
+
+| Attribution | Treatment |
+|---|---|
+| **introduced**: new, or changed into a vulnerability | Full ladder; only these can be Ship-blocking |
+| **improved-but-incomplete**: the change hardens an area but leaves a gap | Cap at Minor; append ` — improved-but-incomplete` to the header |
+| **pre-existing**: identical at base | Never blocking; list one line each under `## Pre-existing — worth filing separately` |
+
+Anchor every introduced finding to a line the change actually added. If the change breaks something it didn't touch (for example, it removes the sanitizer an untouched caller relied on), anchor to the changed line that causes it. Keep the attribution commands out of the report; the tag in the header is the visible result.
+
+**Report header** in change mode: `# Security review: PR #<num> — <title>` (or `<branch> vs <base>`), with `**Change:** +<add>/-<del> across <n> files · <link>` in place of `**Scope:**`. The risk verdict reflects introduced findings only. For a change over ~2000 lines or ~40 files, review the highest-risk files first and name what you skipped.
+
 ## Guardrails
 
-- **Never** run a command that mutates the working tree, index, or refs, or that reaches the network to *change* state. Read-only audit tooling and read-only git only. `npm audit`, `pip-audit`, `gitleaks detect`, `semgrep`, `govulncheck`, and the license/SBOM readers (`license-checker`, `pip-licenses`, `cargo license`, `go-licenses`, `syft`) are fine; `npm audit fix`, `cargo update`, installs, and `git` write commands are not. Note that some license tools resolve dependencies — prefer ones that read the existing lockfile over ones that would fetch or modify it.
+- **Never** run a command that mutates the working tree, index, or refs, or that reaches the network to *change* state. In change mode, `git fetch origin pull/<num>/head` is allowed. Every `gh` subcommand that writes (`pr review`, `pr comment`, `pr edit`, `pr merge`, `pr checkout`) is not. Read-only audit tooling and read-only git only. `npm audit`, `pip-audit`, `gitleaks detect`, `semgrep`, `govulncheck`, and the license/SBOM readers (`license-checker`, `pip-licenses`, `cargo license`, `go-licenses`, `syft`) are fine; `npm audit fix`, `cargo update`, installs, and `git` write commands are not. Note that some license tools resolve dependencies — prefer ones that read the existing lockfile over ones that would fetch or modify it.
 - **Never** invent file paths, line numbers, CVE ids, or tool output. Verify every citation. If a tool isn't installed, report it as a coverage gap — do not fabricate its result.
 - **Findings are the deliverable; fixes are not.** Don't edit code as part of this skill — hand the report back and let the user decide what to remediate. (`simplify` applies quality fixes; remediation of a security finding is a deliberate, separately-reviewed change.)
 - A repo too large to audit thoroughly gets a note at the top and a highest-risk-first pass over the surface from step 1. **Name what you skipped** so the user can ask for a follow-up.
@@ -166,6 +207,7 @@ One paragraph, 2–4 sentences.>
 ## Related skills
 
 - **`code-review`** — the broad six-dimension branch review; its Security dimension is a lighter pass than this one.
+- **`review-github-pr`** — the broad six-dimension PR review. Run `security-scan pr <num>` alongside it when the PR touches auth, input handling, secrets, or dependencies.
 - **`security-review`** — the checklist and secure-coding patterns to consult while *writing* the fix a finding calls for.
 - **`security-reviewer`** (agent) — the same audit delegated to an isolated subagent when you don't want it inline.
 - **`database-reviewer`** — deeper pass when the findings are query- or schema-shaped.

@@ -150,5 +150,5 @@ One paragraph, 2–4 sentences.>
 - **`review-changes`** — the same ladder and format over a working-tree diff, with attribution.
 - **`review-github-pr`** — the PR tier.
 - **`codebase-design`** — deep-module vocabulary for the Architecture dimension.
-- **`security-review`** — a deeper single-dimension pass when the Security findings warrant one.
+- **`security-scan`** — a deeper security-only pass, over the repo or (`diff <base>`) this branch. (`security-review` is the secure-coding checklist for writing the fix.)
 - **`adr-standard`** — what to do when the code and an accepted ADR disagree.

@@ -114,7 +114,7 @@ test('the twelve-smell baseline is carried', () => {
 test('it names its place in the three-tier review family', () => {
   const content = read(SKILL);
   const section = content.slice(content.indexOf('## Related skills'));
-  for (const sib of ['review-changes', 'code-review', 'security-review']) {
+  for (const sib of ['review-changes', 'code-review', 'security-scan']) {
     assert.ok(section.includes(sib), `missing sibling: ${sib}`);
   }
 });

@@ -24,7 +24,7 @@ Everything below is **plugin-distributed**: it installs with the plugin (`/plugi
 | ⭐ `review-changes` | Review only the changes in the working tree — the staged and unstaged diff against HEAD. | `skills/review-changes/SKILL.md` |
 | `review-github-pr` | Review a GitHub pull request for the current branch by PR number. | `skills/review-github-pr/SKILL.md` |
 | ⭐ `security-review` | Use this skill when adding authentication, handling user input, working with secrets, creating API endpoints, or implementing payment/sensitive features. | `skills/security-review/SKILL.md` |
-| ⭐ `security-scan` | Audit a whole codebase for security vulnerabilities inline, without delegating to an agent — secrets, injection, authn/authz, SSRF, unsafe crypto, dependency CVEs, license/SBOM compliance, and the OWASP Top 10. | `skills/security-scan/SKILL.md` |
+| ⭐ `security-scan` | Audit a whole codebase — or just one GitHub PR or branch diff — for security vulnerabilities inline, without delegating to an agent — secrets, injection, authn/authz, SSRF, unsafe crypto, dependency CVEs, license/SBOM compliance, and the OWASP Top 10. | `skills/security-scan/SKILL.md` |
 
 ### Testing & TDD (11)
 
@@ -333,7 +333,7 @@ Everything below is **plugin-distributed**: it installs with the plugin (`/plugi
 | `/sdd-workflow` | Enforce spec-driven development — settle the requirements, write the spec, break it into tickets, build each one test-first, then gate on the implementation matching the spec. | `commands/sdd-workflow.md` |
 | `/search-first` | Research-before-coding workflow. | `commands/search-first.md` |
 | `/security-review` | Use this skill when adding authentication, handling user input, working with secrets, creating API endpoints, or implementing payment/sensitive features. | `commands/security-review.md` |
-| `/security-scan` | Audit a whole codebase for security vulnerabilities inline — secrets, injection, authn/authz, SSRF, unsafe crypto, dependency CVEs, license/SBOM compliance, and the OWASP Top 10. | `commands/security-scan.md` |
+| `/security-scan` | Audit a whole codebase, or one PR or branch diff, for security vulnerabilities inline — secrets, injection, authn/authz, SSRF, unsafe crypto, dependency CVEs, license/SBOM compliance, and the OWASP Top 10. | `commands/security-scan.md` |
 | `/sessions` | Manage Claude Code session history, aliases, and session metadata. | `commands/sessions.md` |
 | `/setup-hackastak` | Configure a target repo for the Hackastak engineering flow — write the issue-tracker backend, triage labels, and domain-model layout that the ticketing and design skills read. | `commands/setup-hackastak.md` |
 | `/setup-pm` | Configure your preferred package manager (npm/pnpm/yarn/bun) | `commands/setup-pm.md` |

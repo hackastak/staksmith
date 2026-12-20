@@ -1,5 +1,5 @@
 ---
-description: Audit a whole codebase for security vulnerabilities inline — secrets, injection, authn/authz, SSRF, unsafe crypto, dependency CVEs, license/SBOM compliance, and the OWASP Top 10. Read-only, runs in the main context without spawning an agent.
+description: Audit a whole codebase, or one PR or branch diff, for security vulnerabilities inline — secrets, injection, authn/authz, SSRF, unsafe crypto, dependency CVEs, license/SBOM compliance, and the OWASP Top 10. Read-only, runs in the main context without spawning an agent.
 ---
 
 # Security Scan
@@ -16,6 +16,7 @@ Invoke the **`security-scan`** skill to run a read-only security audit of the co
 ## When to Use
 
 - Auditing a codebase you didn't write, before trusting or shipping it.
+- A deep security pass on a PR before merge, deeper than `/review-github-pr`'s Security dimension. Only findings the PR introduced can block it.
 - A focused security pass deeper than `/code-review`'s Security dimension.
 - You want the audit and its follow-up conversation in **one context** rather than delegated to the `security-reviewer` agent.
 
@@ -25,6 +26,7 @@ Invoke the **`security-scan`** skill to run a read-only security audit of the co
 /security-scan                 # whole repo
 /security-scan apps/api        # scope to a directory
 /security-scan diff main       # only what the current branch changed vs main
+/security-scan pr 186          # one GitHub PR — attributed to the change, read from the PR head
 ```
 
 ## Output

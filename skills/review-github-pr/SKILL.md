@@ -231,4 +231,4 @@ This is the PR tier of a three-tier review family, all sharing the severity ladd
 
 - **`review-changes`** — the working-tree / staged diff against `HEAD`, with the same attribution model. The tight in-dev loop.
 - **`code-review`** — all the code on the current branch, read broadly and architecturally, no attribution. Run before opening the PR.
-- **`security-review`** — a deeper single-dimension pass when the Security findings warrant one.
+- **`security-scan`** — run `security-scan pr <num>` for a deeper security-only pass on the same PR, with the same attribution model. (`security-review` is the secure-coding checklist for writing the fix.)
