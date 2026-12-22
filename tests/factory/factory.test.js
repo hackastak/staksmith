@@ -146,6 +146,8 @@ const SECRETS = {
   AWS_SECRET_ACCESS_KEY: 's3cret', NPM_TOKEN: 's3cret', SOMETHING_NEW: 's3cret'
 };
 
+const HIDDEN = ['/private/tmp', '/private/var/tmp', '/private/var/folders', '/Volumes', '/Users/Shared', '/opt/homebrew/var', '/usr/local/var'];
+
 test('starts the agent without credentials, MCP servers or an unsandboxed shell', () => {
   const [build, review] = dryRun({ turns: [buildTurn(), APPROVE], secrets: SECRETS }).calls();
   for (const call of [build, review]) {
@@ -156,7 +158,7 @@ test('starts the agent without credentials, MCP servers or an unsandboxed shell'
   const { sandbox } = JSON.parse(build.args[build.args.indexOf('--settings') + 1]);
   assert.ok(sandbox.enabled && sandbox.failIfUnavailable && !sandbox.allowUnsandboxedCommands);
   for (const { args } of [build, review]) assert.strictEqual(JSON.parse(args[args.indexOf('--settings') + 1]).disableAllHooks, true);
-  assert.deepStrictEqual(sandbox.filesystem.denyRead, ['~/', '/private/tmp', '/private/var/folders', '/Volumes']);
+  assert.deepStrictEqual(sandbox.filesystem.denyRead, ['~/', ...HIDDEN]);
   assert.deepStrictEqual(sandbox.network.allowedDomains, []);
   assert.strictEqual(review.args[review.args.indexOf('--tools') + 1], 'Read,Grep,Glob');
   assert.ok(!review.args.includes('--resume'), 'review starts fresh');
@@ -201,6 +203,7 @@ test('runs the checks without credentials, the real home folder or other process
   const home = os.homedir();
   const probes = {
     env: '! env | grep -q s3cret', home: `test "$HOME" != ${home}`, read: `! ls ${home}/ >/dev/null 2>&1`,
+    shared: HIDDEN.map(dir => `! ls ${dir}/ >/dev/null 2>&1`).join(' && '),
     write: `! touch ${root}/escaped 2>/dev/null`, keychain: `! security list-keychains 2>/dev/null | grep -q login`,
     signal: `! kill -0 ${process.pid} 2>/dev/null`, inspect: '! ps -axww >/dev/null 2>&1',
     local: 'curl -s -m 3 http://127.0.0.1:1/; test $? -eq 7 && ! nc -z -G 1 127.0.0.1 1 2>/dev/null'

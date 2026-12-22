@@ -25,8 +25,10 @@ const SERVICES = [
   'com.apple.logd', 'com.apple.system.logger', 'com.apple.system.notification_center', 'com.apple.diagnosticd', 'com.apple.FSEvents'
 ];
 
-/** Folders outside the home that hold other programs' files. */
-const SHARED_DIRS = ['/private/tmp', '/private/var/folders', '/Volumes'];
+/** Folders outside the home that hold other programs' files. Homebrew keeps database files in its `var`. */
+const SHARED_DIRS = [
+  '/private/tmp', '/private/var/tmp', '/private/var/folders', '/Volumes', '/Users/Shared', '/opt/homebrew/var', '/usr/local/var'
+];
 
 const isWithin = (parent, child) => child === parent || child.startsWith(`${parent}${path.sep}`);
 
