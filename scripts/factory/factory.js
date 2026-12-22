@@ -56,9 +56,18 @@ function clean() {
   const release = acquireLock(paths().state);
   try {
     const jobs = listJobs(paths().state).filter(job => job.status !== 'running');
-    const removed = jobs.filter(job => cleanJob(loadRepo(job.repo), job, paths(), path.join(paths().state, 'jobs', job.id)));
+    let failed = 0;
+    const removed = jobs.filter(job => {
+      try {
+        return cleanJob(loadRepo(job.repo), job, paths(), path.join(paths().state, 'jobs', job.id));
+      } catch (error) {
+        failed++;
+        console.error(`[factory] cannot clean ${job.id}: ${error.message}`);
+        return false;
+      }
+    });
     console.log(`removed the worktrees of ${removed.length} job${removed.length === 1 ? '' : 's'}, their diffs are in ${path.join(paths().state, 'jobs')}`);
-    return 0;
+    return failed > 0 ? 1 : 0;
   } finally {
     release();
   }

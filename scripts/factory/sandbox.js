@@ -13,6 +13,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
+const SUPERVISOR = path.join(__dirname, 'supervise.js');
 const PASSED_THROUGH = ['LANG', 'LC_ALL', 'LC_CTYPE', 'LOGNAME', 'SHELL', 'TERM', 'TZ', 'USER'];
 
 // System services a build needs: DNS, certificates, user lookup, logging, file
@@ -103,14 +104,17 @@ function assertAvailable() {
 
 /**
  * `home` is a throwaway home. Only it and `cwd` are writable. `localhost` lets a
- * command talk to its own child processes over TCP.
+ * command talk to its own child processes over TCP. Anything the command leaves
+ * running in its process group is killed. A process that moved to another group
+ * survives, but can still only write to this `cwd` and `home`, so never reuse them
+ * for another check.
  */
 function runSandboxed([command, ...args], { cwd, home, readable = [], localhost = false, env = process.env, timeoutMs }) {
   assertAvailable();
   const { bin, ...vars } = homeEnv(home);
   const rules = profile({ localhost, writable: [cwd, home].map(p => fs.realpathSync(p)), readable: [nodeRoot(), ...readable].map(p => fs.realpathSync(p)) });
   const base = safeEnv(env, { CI: 'true', ...vars });
-  return spawnSync(SANDBOX_EXEC, ['-p', rules, command, ...args], {
+  return spawnSync(process.execPath, [SUPERVISOR, SANDBOX_EXEC, '-p', rules, command, ...args], {
     cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024,
     env: { ...base, PATH: `${bin}${path.delimiter}${base.PATH}` }
   });

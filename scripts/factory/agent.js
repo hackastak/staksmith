@@ -20,9 +20,10 @@ const DENIED = [
   'Bash(git stash *)', 'Bash(git config *)', 'Bash(gh *)',
   'Read(**/.env)', 'Read(**/.env.*)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(~/.ssh/**)', 'Read(~/.aws/**)'
 ];
+// The review loads no project settings: their hooks would run outside the sandbox.
 const ROLES = {
-  build: { tools: 'Bash,Read,Edit,Write,Grep,Glob', mode: 'acceptEdits', budgetUsd: 5, timeoutMs: 45 * MINUTE },
-  review: { tools: 'Read,Grep,Glob', mode: 'dontAsk', budgetUsd: 2, timeoutMs: 15 * MINUTE }
+  build: { tools: 'Bash,Read,Edit,Write,Grep,Glob', sources: 'project', mode: 'acceptEdits', budgetUsd: 5, timeoutMs: 45 * MINUTE },
+  review: { tools: 'Read,Grep,Glob', sources: '', mode: 'dontAsk', budgetUsd: 2, timeoutMs: 15 * MINUTE }
 };
 
 function findExecutable(name, env) {
@@ -45,7 +46,7 @@ function settings({ cwd, home, gitDir }) {
         denyRead: ['~/'],
         allowRead: [cwd, home, gitDir, nodeRoot()],
         allowWrite: [home],
-        denyWrite: [path.join(cwd, '.git'), gitDir]
+        denyWrite: [path.join(cwd, '.git'), path.join(cwd, '.claude'), gitDir]
       },
       network: { allowedDomains: [], strictAllowlist: true, allowLocalBinding: false }
     }
@@ -56,10 +57,10 @@ const shellQuote = value => `'${value.replace(/'/g, `'\\''`)}'`;
 
 /** `home` is the throwaway home for the session's commands, `gitDir` the repo's shared git directory. */
 function runAgent({ role, cwd, home, gitDir, prompt, schema, resume, env = process.env }) {
-  const { tools, mode, budgetUsd, timeoutMs } = ROLES[role];
+  const { tools, sources, mode, budgetUsd, timeoutMs } = ROLES[role];
   const args = [
     '-p', '--output-format', 'json', '--model', env.FACTORY_MODEL || 'opus',
-    '--setting-sources', 'project', '--strict-mcp-config', '--tools', tools,
+    '--setting-sources', sources, '--strict-mcp-config', '--tools', tools,
     '--permission-mode', mode, '--permission-prompts', 'none',
     '--settings', JSON.stringify(settings({ cwd, home, gitDir })),
     '--max-budget-usd', String(budgetUsd), '--json-schema', JSON.stringify(schema),

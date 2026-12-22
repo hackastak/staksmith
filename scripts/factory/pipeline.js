@@ -2,9 +2,10 @@
  * One dry-run job: issue -> worktree -> build -> gate -> review -> proposed commit and PR.
  * Stops before any commit, push or PR.
  *
- * The agent works in one worktree. Each gate and review uses a fresh checkout of
- * a snapshot of it, so nothing the diff leaves out, such as an ignored file or a
- * tampered tool, can affect the result.
+ * The agent works in one worktree. Each gate and each review gets its own fresh
+ * checkout of a snapshot of it, so nothing the diff leaves out, such as an ignored
+ * file or a tampered tool, can affect the result. The gate runs agent-written code,
+ * so the review never uses the gate's checkout.
  */
 
 const fs = require('fs');
@@ -113,17 +114,18 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
   const issue = fetchIssue(repo, issueNumber, env);
   const criteria = acceptanceCriteria(issue);
   log(`#${issue.number} has ${criteria.length} acceptance criteria`);
+  const gitDir = commonDir(repo.path);
   const store = createJob(paths.state, { repo: repo.name, issue: issue.number, title: issue.title, dryRun: true });
   const { job } = store;
   const root = path.join(paths.worktrees, job.id);
   fs.mkdirSync(root, { recursive: true });
   const inRoot = (...parts) => path.join(fs.realpathSync(root), ...parts);
-  const gitDir = commonDir(repo.path);
   // Hackatrak credits a session to the folder it ran in, so keep the repo's name.
   const folder = path.basename(repo.path);
   const allChecks = [...repo.setup, ...repo.gate, ...repo.gateWithLocalhost];
   const cleanHome = inRoot('home-clean');
   const agentHome = inRoot('home-agent');
+  let checkouts = 0;
   let work;
 
   const step = (stage, action) => {
@@ -169,23 +171,24 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
 
   const failingOutput = results => results.filter(r => !r.ok).map(r => `\`${r.command}\` failed:\n${r.output.slice(-6000)}`);
 
-  /** Give `use` a fresh checkout and home, then delete both. */
+  /** Give `use` a fresh checkout and a path for a home, then delete both. Paths are never reused. */
   const inCleanCopy = (base, tree, use) => {
-    const copy = createWorktree(repo.path, inRoot('check', folder), base, tree);
-    const home = fs.existsSync(cleanHome) ? cloneHome(cleanHome, inRoot('home-check')) : cleanHome;
+    const name = `check-${++checkouts}`;
+    const copy = createWorktree(repo.path, inRoot(name, folder), base, tree);
+    const home = inRoot(`home-${name}`);
     try {
       return use(copy, home);
     } finally {
       removeWorktree(copy);
-      removeTree(inRoot('check'));
-      if (home !== cleanHome) removeTree(home);
+      removeTree(inRoot(name));
+      removeTree(home);
     }
   };
 
   /** Prove main is healthy first, so a broken baseline never costs an agent run. */
   const baseline = base => {
-    const results = inCleanCopy(base, undefined, (copy, home) => {
-      const run = commands('baseline', allChecks, { cwd: copy.dir, home });
+    const results = inCleanCopy(base, undefined, copy => {
+      const run = commands('baseline', allChecks, { cwd: copy.dir, home: cleanHome });
       if (changedFiles(copy, base, snapshot(copy)).length > 0) throw new NeedsHuman('the baseline checks change tracked files');
       return run;
     });
@@ -208,8 +211,8 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
       const offLimits = protectedChanges(files, repo);
       if (offLimits.length > 0) throw new NeedsHuman(`protected files changed: ${offLimits.join(', ')}`);
 
-      const outcome = inCleanCopy(base, tree, (copy, home) => {
-        const checks = commands('gate', allChecks, { cwd: copy.dir, home });
+      const gate = inCleanCopy(base, tree, (copy, home) => {
+        const checks = commands('gate', allChecks, { cwd: copy.dir, home: cloneHome(cleanHome, home) });
         if (snapshot(copy) !== tree) throw new NeedsHuman('the gate changed files, so the tested code is not the code under review');
         const pullRequest = composePullRequest(issue, result, checks.slice(repo.setup.length));
         const options = { extraTypes: repo.extraTypes };
@@ -218,13 +221,15 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
           ...lintCommitMessage(result.commit_message, options).map(error => `commit_message: ${error}`),
           ...lintPullRequest(pullRequest, { ...options, issue: issue.number }).filter(error => error.startsWith('body:')).map(error => `pull request ${error}`)
         ];
-        if (failures.length > 0) return { kind: 'gate', problems: failures };
+        return { kind: 'gate', problems: failures, pullRequest };
+      });
 
+      const outcome = gate.problems.length > 0 ? gate : inCleanCopy(base, tree, copy => {
         const change = diff(copy, base, tree);
         const review = agent('review', { cwd: copy.dir, prompt: reviewPrompt(issue, change), schema: REVIEW_SCHEMA }).data;
         if (snapshot(copy) !== tree || head(copy) !== base) throw new NeedsHuman('the code changed during review');
         store.save({ criteria: review.criteria });
-        return { kind: 'review', problems: reviewProblems(review, criteria), done: { pullRequest, files, change, notes: review.findings } };
+        return { kind: 'review', problems: reviewProblems(review, criteria), done: { pullRequest: gate.pullRequest, files, change, notes: review.findings } };
       });
 
       if (outcome.problems.length === 0) return outcome.done;
@@ -267,10 +272,11 @@ function cleanJob(repo, job, paths, jobDir) {
   if (!fs.existsSync(root)) return false;
   const folder = path.basename(repo.path);
   const real = fs.realpathSync(root);
-  const [work, copy] = [path.join(real, folder), path.join(real, 'check', folder)].map(dir => findWorktree(repo.path, dir));
+  const work = findWorktree(repo.path, path.join(real, folder));
+  const copies = fs.readdirSync(real).filter(name => name.startsWith('check-')).map(name => findWorktree(repo.path, path.join(real, name, folder)));
   const saved = path.join(jobDir, 'change.diff');
   if (work && fs.existsSync(work.dir) && !fs.existsSync(saved)) fs.writeFileSync(saved, diff(work, job.base, snapshot(work)));
-  for (const workspace of [work, copy]) if (workspace) removeWorktree(workspace);
+  for (const workspace of [work, ...copies]) if (workspace) removeWorktree(workspace);
   removeTree(real);
   return true;
 }

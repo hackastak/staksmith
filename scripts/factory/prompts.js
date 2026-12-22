@@ -33,15 +33,35 @@ const REVIEW_SCHEMA = {
 
 /**
  * The issue's acceptance criteria: every list item under an "Acceptance
- * criteria" heading, or every checkbox when there is no such heading.
+ * criteria" heading and its subheadings, or every checkbox when there is no such
+ * heading. An item that wraps onto more lines is joined into one.
  */
 function acceptanceCriteria(issue) {
   const lines = issue.body.split(/\r?\n/);
   const start = lines.findIndex(line => /^(#+\s*|\*\*)acceptance criteria\b/i.test(line.trim()));
-  const items = (list, pattern) => list.map(line => pattern.exec(line)).filter(Boolean).map(match => match[1].trim());
+  const items = (list, pattern) => {
+    const found = [];
+    let open = false;
+    let afterBlank = false;
+    for (const line of list) {
+      const match = pattern.exec(line);
+      if (match) {
+        found.push(match[1].trim());
+        open = true;
+      } else if (/^\s*([-*+]|\d+[.)])\s|^#+\s/.test(line) || (afterBlank && /^\S/.test(line))) open = false;
+      else if (open && line.trim()) found[found.length - 1] += ` ${line.trim()}`;
+      afterBlank = !line.trim();
+    }
+    return found;
+  };
   if (start === -1) return items(lines, /^\s*[-*+] \[[ xX]\]\s+(.+)$/);
   const rest = lines.slice(start + 1);
-  const end = rest.findIndex(line => /^#+\s/.test(line));
+  // Only a heading of the same or a higher level ends the section. A bold line has no level, so any heading ends it.
+  const level = /^#*/.exec(lines[start].trim())[0].length || Infinity;
+  const end = rest.findIndex(line => {
+    const heading = /^(#+)\s/.exec(line);
+    return heading && heading[1].length <= level;
+  });
   return items(end === -1 ? rest : rest.slice(0, end), /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/);
 }
 

@@ -209,6 +209,41 @@ test('checks a clean copy, so an ignored file cannot make them pass', () => {
   assert.match(ctx.jobs()[0].reason, /still failing after 2 retries/);
 });
 
+test('reviews a fresh checkout without project settings, so the gate cannot plant any', () => {
+  // The .gitignore hides itself and the settings from the diff and the snapshot.
+  const plant = 'test ! -e hello.txt || { mkdir .claude && echo "*" > .claude/.gitignore && echo "{}" > .claude/settings.json; }';
+  const run = dryRun({ gate: [['sh', '-c', plant]], turns: [buildTurn(), { ...APPROVE, exec: 'test -e hello.txt && test ! -e .claude' }] });
+  assert.strictEqual(run.job.status, 'dry-run-passed', run.job.reason);
+  const [build, review] = run.calls();
+  const sources = call => call.args[call.args.indexOf('--setting-sources') + 1];
+  assert.strictEqual(sources(review), '');
+  assert.strictEqual(sources(build), 'project');
+  assert.strictEqual(path.basename(review.cwd), 'repo');
+});
+
+test('stops background processes a check leaves behind, and gives each check its own folder', () => {
+  const { runSandboxed } = require('../../scripts/factory/sandbox');
+  const [cwd, home] = ['bg-cwd', 'bg-home'].map(name => path.join(root, name));
+  for (const dir of [cwd, home]) fs.mkdirSync(dir);
+  const alive = () => spawnSync('/bin/ps', ['-o', 'stat=', '-p', fs.readFileSync(path.join(cwd, 'pid'), 'utf8').trim()], { encoding: 'utf8' }).stdout.trim();
+  const started = Date.now();
+  // The first keeps the output pipe open, which must not hold the check up either.
+  assert.strictEqual(runSandboxed(['sh', '-c', 'sleep 30 & echo $! > pid; exit 3'], { cwd, home, timeoutMs: 20000 }).status, 3);
+  assert.strictEqual(alive(), '');
+  const slow = runSandboxed(['sh', '-c', 'sleep 30 & echo $! > pid; wait'], { cwd, home, timeoutMs: 1500 });
+  assert.strictEqual(slow.error?.code, 'ETIMEDOUT');
+  assert.notStrictEqual(slow.status, 0);
+  assert.strictEqual(alive(), '');
+  assert.ok(Date.now() - started < 15000, 'neither waited for the background process');
+
+  const bad = buildTurn({ 'broken.txt': 'x' });
+  const run = dryRun({ turns: [bad, bad, bad], gate: [['sh', '-c', 'pwd; echo "$HOME"; test ! -e broken.txt']] });
+  const logs = fs.readdirSync(path.join(run.dir, 'home', 'jobs', run.job.id)).filter(name => name.endsWith('-gate.log'));
+  const lines = logs.flatMap(name => run.read(name).split('\n').filter(line => line.startsWith('/')));
+  assert.strictEqual(lines.length, 6);
+  assert.strictEqual(new Set(lines).size, 6, lines.join());
+});
+
 test('installs tools fresh for each check instead of using the agent\'s copy', () => {
   const setupStep = [['sh', '-c', 'mkdir -p out && echo real > out/tool']];
   const gate = [['sh', '-c', 'grep -q real out/tool']];
@@ -340,6 +375,30 @@ test('clean removes stopped jobs after saving their diffs', () => {
   assert.match(run.cli('clean').stdout, /worktrees of 0 jobs/);
 });
 
+test('clean carries on past a job it cannot clean', () => {
+  const blocked = buildTurn({}, { status: 'blocked', blocked_reason: 'x' });
+  const run = dryRun({ turns: [blocked, blocked] });
+  assert.strictEqual(run.cli('run', 'demo', '7', '--dry-run').status, 1);
+  // Jobs are cleaned newest first, so break the newest.
+  const [newest, oldest] = run.jobs();
+  const file = path.join(run.dir, 'home', 'jobs', newest.id, 'job.json');
+  fs.writeFileSync(file, JSON.stringify({ ...newest, repo: 'gone' }));
+  const result = run.cli('clean');
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stderr, new RegExp(`cannot clean ${newest.id}: unknown repo "gone"`));
+  assert.match(result.stdout, /worktrees of 1 job,/);
+  assert.ok(!fs.existsSync(oldest.worktree) && fs.existsSync(newest.worktree));
+});
+
+test('a wrong repo path fails before a job is recorded', () => {
+  const ctx = setup({});
+  fs.renameSync(ctx.repo, `${ctx.repo}-moved`);
+  const result = ctx.cli('run', 'demo', '7', '--dry-run');
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stderr, /git failed/);
+  assert.deepStrictEqual(ctx.jobs(), []);
+});
+
 console.log('intake and CLI:');
 
 test('finds acceptance criteria written as checkboxes, bullets or numbers', () => {
@@ -349,6 +408,11 @@ test('finds acceptance criteria written as checkboxes, bullets or numbers', () =
   assert.deepStrictEqual(parse('- [ ] todo\n\n## Acceptance criteria (tests first)\n- a\n* [ ] b\n1. c\n\n## Notes\n- d'), ['a', 'b', 'c']);
   assert.deepStrictEqual(parse('**Acceptance criteria:**\r\n- a\r\n'), ['a']);
   assert.deepStrictEqual(parse('Just prose'), []);
+  assert.deepStrictEqual(parse('## Acceptance criteria\n- a\n\n### Edge cases\n- b\n\n## Notes\n- c'), ['a', 'b']);
+  assert.deepStrictEqual(parse('### Acceptance criteria\n- a\n## Notes\n- c'), ['a']);
+  assert.deepStrictEqual(parse('**Acceptance criteria**\n- a\n### Notes\n- c'), ['a']);
+  assert.deepStrictEqual(parse('## Acceptance criteria\n- Rejects names\n  longer than 80\nchars\n- b\n\nProse'), ['Rejects names longer than 80 chars', 'b']);
+  assert.deepStrictEqual(parse('- [ ] a\n  more\n- plain\n  text\n- [ ] b'), ['a more', 'b']);
 });
 
 test('refuses an issue without acceptance criteria before paying for anything', () => {
