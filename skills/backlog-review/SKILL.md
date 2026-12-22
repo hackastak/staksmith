@@ -136,7 +136,7 @@ Ask the user to confirm before marking, unless they already said to mark automat
 
 For each **Complete** item, and only those, edit the vault backlog file:
 - Flip `- [ ]` to `- [x]`.
-- Append an inline evidence note in the house style: ` ✅ YYYY-MM-DD — <one-line evidence>` (use today's date). Match the annotation style already present in that file.
+- Append an inline evidence note in the house style, one space after the existing text: `✅ YYYY-MM-DD — <one-line evidence>` (use today's date). Match the annotation style already present in that file.
 - If the item's sub-bullets are acceptance criteria, they are covered by the parent note; do not restructure the list.
 - Do **not** move items into the `## Done ✅` section unless the user asks — flipping in place preserves context and section history. Mention that moving is an option.
 

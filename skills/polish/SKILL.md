@@ -56,6 +56,7 @@ Read the target article completely. Note:
 Check the article against The HackaStak guidelines:
 
 **Voice Check:**
+
 | Criterion | Target | Status |
 |-----------|--------|--------|
 | Contractions | Always use (it's, you'll, don't) | ✓ or ✗ |
@@ -74,6 +75,7 @@ Check the article against The HackaStak guidelines:
 For first-person pieces about tools, workflows, or personal systems, check whether the article makes the author's judgment visible: what earned a place in the workflow, why it stayed, what was rejected, and where it falls short when a real limitation is known. Flag generic praise or feature summaries that could have been written without firsthand use. Verify that personal testing, outcomes, and tradeoffs are supported by the draft or vault sources. Never invent experience or force a negative take when no honest limitation is documented. Mark this check N/A when the topic does not call for firsthand evaluation. This is an evolution of the existing approachable voice, not a request to change tone wholesale.
 
 **Structure Check:**
+
 | Criterion | Target | Status |
 |-----------|--------|--------|
 | Hook | First 2 sentences grab attention | ✓ or ✗ |
@@ -83,6 +85,7 @@ For first-person pieces about tools, workflows, or personal systems, check wheth
 | Read time | 7-12 minutes (sweet spot) | ✓ or ✗ |
 
 **SEO Check:**
+
 | Criterion | Target | Status |
 |-----------|--------|--------|
 | Keywords in first 100 words | Target keyword appears early | ✓ or ✗ |

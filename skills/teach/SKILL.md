@@ -64,7 +64,7 @@ A lesson should be **beautiful** — clean, readable typography and layout — s
 
 The lesson should be short, and completable very quickly. Learners' working memory is very small, and we need to stay within it. But each lesson should give the user a single tangible win that they can build on. It should be directly tied to the mission, and should be in the user's zone of proximal development.
 
-**Lessons stay HTML, deliberately.** They are *interactive* — quiz widgets, in-browser tasks, tight feedback loops — and that interactivity is the skill-acquisition mechanism, not decoration. Markdown would gut it. (This is the opposite call from `improve-codebase-architecture`, which went the other way because its report is read, not driven.)
+**Lessons stay HTML, deliberately.** They are _interactive_ — quiz widgets, in-browser tasks, tight feedback loops — and that interactivity is the skill-acquisition mechanism, not decoration. Markdown would gut it. (This is the opposite call from `improve-codebase-architecture`, which went the other way because its report is read, not driven.)
 
 If possible, open the lesson file for the user by running a CLI command — `open` on macOS, `xdg-open` on Linux, `start` on Windows.
 

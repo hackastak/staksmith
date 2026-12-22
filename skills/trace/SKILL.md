@@ -81,6 +81,6 @@ Provide a brief analysis:
 
 ## Notes
 - Exclude `.obsidian/` directory from searches
-- Exclude image files (*.png, *.jpg)
+- Exclude image files (`*.png`, `*.jpg`)
 - Weekly notes (`_Weekly/`) may show when the topic was actively worked on
 - Check `1. Projects/` for active work and `4. Archive/` for completed thinking

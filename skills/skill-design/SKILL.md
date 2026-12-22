@@ -91,4 +91,4 @@ This is the reference layer; the skill-authoring tools do the tasks and draw on 
 - **`skill-create`** — scaffolds a new skill. Design it against **invocation**, the **information hierarchy**, and **completion criteria** before writing.
 - **`skill-stocktake`** — audits existing skills. Diagnose against the named **failure modes** above rather than by vibe.
 - **`continuous-learning-v2`** — mines sessions for skill-worthy patterns and evolves them. What it extracts still has to be shaped by the ladder.
-- **`writing-fragments`** — shares the **leading word** concept, pointed the other way: there it is a coinage the *article* hangs on, here it is a behavioural anchor for the *agent*.
+- **`writing-fragments`** — shares the **leading word** concept, pointed the other way: there it is a coinage the _article_ hangs on, here it is a behavioural anchor for the _agent_.

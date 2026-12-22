@@ -138,18 +138,18 @@ Inform the user:
 
 ### Example 1: Simple Web Page Extraction
 
-User request: "Convert https://example.com/article to markdown"
+User request: "Convert `https://example.com/article` to markdown"
 
 Steps:
 1. Validate the URL format
-2. Use WebFetch with url="https://example.com/article" and prompt asking for markdown conversion
+2. Use WebFetch with `url="https://example.com/article"` and prompt asking for markdown conversion
 3. Review the returned markdown content
 4. Ask user if they want to save it to a file
 5. If yes, save as `example-article.md`
 
 ### Example 2: Extracting Documentation
 
-User request: "Get the content from https://docs.example.com/api/reference and save it as api-reference.md"
+User request: "Get the content from `https://docs.example.com/api/reference` and save it as api-reference.md"
 
 Steps:
 1. Validate the URL
@@ -171,7 +171,7 @@ Steps:
 
 ### Example 4: JavaScript-Heavy Site with Playwright
 
-User request: "Extract content from https://spa-app.example.com that uses React"
+User request: "Extract content from `https://spa-app.example.com` that uses React"
 
 Steps:
 1. Try WebFetch first and notice incomplete content

@@ -247,7 +247,7 @@ mkdir -p "/Users/hackastak/Developer/My_Notes/2. Areas/Hackastak_Brand/Gumroad/[
    ```
 
 2. **Generate README.md with installation instructions:**
-   ```markdown
+   ````markdown
    # [Skill Name] - Claude Code Skill
 
    [One-line description from SKILL.md]
@@ -311,7 +311,7 @@ mkdir -p "/Users/hackastak/Developer/My_Notes/2. Areas/Hackastak_Brand/Gumroad/[
    **Version:** 1.0
    **Last Updated:** [YYYY-MM-DD]
    **Compatible With:** Claude Code v0.18+
-   ```
+   ````
 
 3. **Note PDF generation needed** (manual step)
 
@@ -459,7 +459,7 @@ Generate `Gumroad_Listing_Instructions.md` with type-appropriate copy.
 
 #### For type: `guide`
 
-```markdown
+````markdown
 # Gumroad Listing Instructions - [Product Name]
 
 ## Product Setup
@@ -577,11 +577,11 @@ Ensure PDF is final version.
 - [Article idea 1 - share key concepts from guide]
 - [Article idea 2 - case study or example]
 - [Article idea 3 - common mistakes the guide helps avoid]
-```
+````
 
 #### For type: `template`
 
-```markdown
+````markdown
 # Gumroad Listing Instructions - [Template Name]
 
 ## Product Setup
@@ -688,11 +688,11 @@ Show template structure and key sections visually.
 - [How to use this template effectively]
 - [Case study of template in action]
 - [Common mistakes this template prevents]
-```
+````
 
 #### For type: `skill`
 
-```markdown
+````markdown
 # Gumroad Listing Instructions - [Skill Name]
 
 ## Product Setup
@@ -821,7 +821,7 @@ zip -r [Product_Name]-v1.0.zip [Product_Name].md [Product_Name].pdf README.md
 - [Showcase 3-5 patterns from the skill]
 - [Real-world use case with before/after]
 - [How this skill improved development workflow]
-```
+````
 
 #### For type: `framework` and `bundle`
 

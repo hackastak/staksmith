@@ -131,7 +131,7 @@ One paragraph, 2–4 sentences.>
 **Formatting rules, non-negotiable:**
 
 - Each finding is its own `####` subsection, **never** a bullet-list item — bullet findings collapse together in a terminal and become unreadable. Blank line after every header and after every body.
-- The `####` header is the backtick-wrapped `file:line`. Append ` — improved-but-incomplete` to the header of those findings so the change gets visible credit for the direction. Findings in the main list are **introduced** or **improved-but-incomplete** only; pre-existing ones go in their own section.
+- The `####` header is the backtick-wrapped `file:line`. Append a space and `— improved-but-incomplete` to the header of those findings so the change gets visible credit for the direction. Findings in the main list are **introduced** or **improved-but-incomplete** only; pre-existing ones go in their own section.
 - The body is prose written to the author — no `**Comment:**` prefix, no separate Issue/Why/Fix labels.
 - **Hard length budget: one paragraph, 2–4 sentences per finding, Critical included.** Severity buys attention, not words. If a finding won't compress to a paragraph, it's really two findings with different anchors — split it. Don't spend body text on the base-check commands, a defence of the severity you assigned, or a restatement of what the code obviously does.
 - Multiple locations for one logical finding combine in the header: `#### \`path/file.py:271, :280\``.

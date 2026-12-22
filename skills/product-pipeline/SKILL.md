@@ -523,7 +523,7 @@ Update the inventory with published status and Gumroad link.
 
 #### Phase 4: Generate Post-Launch Report
 
-```markdown
+````markdown
 🎉 Product Published: [Product Name]
 
 **Launch Details:**
@@ -601,7 +601,7 @@ Use `/product-pipeline status` to see revenue breakdown.
 - Feature in email newsletter
 
 View calendar: `2. Areas/Hackastak_Brand/Gumroad/Product_Calendar.md`
-```
+````
 
 ---
 
@@ -1020,7 +1020,7 @@ View updated calendar: `2. Areas/Hackastak_Brand/Gumroad/Product_Calendar.md`
 
 ### Example 4: Mark as Published
 
-```
+````
 User: /product-pipeline publish python-patterns https://gumroad.com/l/python-patterns 7.00
 
 Claude: I'll mark Django Patterns as published and start revenue tracking.
@@ -1104,7 +1104,7 @@ Use `/product-pipeline status` monthly to see revenue breakdown.
 - Dev.to with django tag
 
 View calendar: `2. Areas/Hackastak_Brand/Gumroad/Product_Calendar.md`
-```
+````
 
 ---
 

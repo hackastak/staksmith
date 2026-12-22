@@ -211,10 +211,12 @@ test('payload round-trips into statusline.sh rendering', () => {
     inputTokens: 44800,
     contextWindowSize: 400_000
   });
-  const line = execFileSync(STATUSLINE_SCRIPT, [], {
+  const output = execFileSync(STATUSLINE_SCRIPT, [], {
     input: payload,
     encoding: 'utf8'
-  }).replace(/\x1b\[[0-9;]*m/g, '');
+  });
+  // eslint-disable-next-line no-control-regex
+  const line = output.replace(/\x1b\[[0-9;]*m/g, '');
   assert.ok(line.includes('GPT-5.1 Codex'), `model in "${line}"`);
   assert.ok(line.includes('ctx '), `context meter in "${line}"`);
 });
