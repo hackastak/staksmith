@@ -219,7 +219,7 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
   const baseline = base => {
     const results = inCleanCopy(base, undefined, copy => {
       const run = commands('baseline', allChecks, { cwd: copy.dir, home: cleanHome });
-      if (changedFiles(copy, base, snapshot(copy)).length > 0) throw new NeedsHuman('the baseline checks change tracked files');
+      if (run.every(result => result.ok) && changedFiles(copy, base, snapshot(copy)).length > 0) throw new NeedsHuman('the baseline checks change tracked files');
       return run;
     });
     if (!results.every(result => result.ok)) throw new NeedsHuman(`main fails its own checks: ${failingOutput(results)[0].slice(0, 500)}`);
@@ -243,7 +243,8 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
 
       const gate = inCleanCopy(base, tree, (copy, home) => {
         const checks = commands('gate', allChecks, { cwd: copy.dir, home: cloneHome(cleanHome, home) });
-        if (snapshot(copy) !== tree) throw new NeedsHuman('the gate changed files, so the tested code is not the code under review');
+        // A failed check may leave files behind. Its failure is what the agent needs to hear about.
+        if (checks.every(check => check.ok) && snapshot(copy) !== tree) throw new NeedsHuman('the gate changed files, so the tested code is not the code under review');
         const pullRequest = composePullRequest(issue, result, checks.slice(repo.setup.length));
         const options = { extraTypes: repo.extraTypes };
         const failures = [
@@ -287,9 +288,14 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
   } catch (error) {
     store.save({ status: error instanceof NeedsHuman ? 'needs-human' : 'failed', reason: error.message });
   }
-  for (const home of [cleanHome, agentHome]) for (const dir of [home, toolsDir(home)]) removeTree(dir);
-  // A passed job is fully described by its saved diff. Otherwise keep the worktree to look at.
-  if (job.status === 'dry-run-passed' || !work) cleanJob(repo, job, paths, store.file('.'));
+  try {
+    for (const home of [cleanHome, agentHome]) for (const dir of [home, toolsDir(home)]) removeTree(dir);
+    // A passed job is fully described by its saved diff. Otherwise keep the worktree to look at.
+    if (job.status === 'dry-run-passed' || !work) cleanJob(repo, job, paths, store.file('.'));
+  } catch (error) {
+    // The result is already saved, and leftovers must not hide it.
+    log(`could not clean up, run "factory clean" later: ${error.message}`);
+  }
   store.save({ finishedAt: new Date().toISOString() });
   return { job, dir: path.dirname(store.file('job.json')) };
 }

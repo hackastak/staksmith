@@ -14,8 +14,10 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const { assertInPlace } = require('./sandbox');
+const { removeTree } = require('./store');
 
 const SUBMODULE = '160000';
+const NESTED_COMMIT = '1'.padStart(40, '0');
 
 function run(args, env = {}) {
   const result = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env } });
@@ -60,17 +62,24 @@ function createWorktree(repoPath, dir, base, tree) {
 
 /** Done by hand because `git worktree remove` refuses when an agent has touched the `.git` file. */
 function removeWorktree({ dir, gitDir }) {
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeTree(dir);
   fs.rmSync(gitDir, { recursive: true, force: true });
 }
 
-/** Hash of every file git doesn't ignore, untracked ones included. Leaves the real index alone. */
+/**
+ * Hash of every file git doesn't ignore, untracked ones included. Leaves the real index alone.
+ * A new nested repo is recorded with a placeholder commit, since git refuses to add one that has none.
+ */
 function snapshot(workspace) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-index-'));
   const env = { GIT_INDEX_FILE: path.join(tmp, 'index') };
   try {
     git(workspace, ['read-tree', 'HEAD'], env);
-    git(workspace, ['add', '--all'], env);
+    // Git lists a nested repo as a folder, and everything else as files.
+    const nested = git(workspace, ['ls-files', '--others', '--exclude-standard', '-z'], env)
+      .split('\0').filter(name => name.endsWith('/')).map(name => name.slice(0, -1));
+    git(workspace, ['add', '--all', '--', '.', ...nested.map(name => `:(exclude,literal)${name}`)], env);
+    for (const name of nested) git(workspace, ['update-index', '--add', '--cacheinfo', SUBMODULE, NESTED_COMMIT, name], env);
     return git(workspace, ['write-tree'], env).trim();
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

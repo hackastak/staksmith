@@ -472,6 +472,39 @@ test('clean removes stopped jobs after saving their diffs', () => {
   assert.match(run.cli('clean').stdout, /worktrees of 0 jobs/);
 });
 
+test('cleans up read-only folders left by the agent or a check', () => {
+  const lock = 'mkdir -p ro && echo "*" > ro/.gitignore && chmod 555 ro';
+  const byAgent = { turns: [{ ...buildTurn(), exec: lock }, APPROVE] };
+  const byCheck = { turns: [buildTurn(), APPROVE], gate: [['sh', '-c', `test ! -e hello.txt || { ${lock}; }`]] };
+  for (const options of [byAgent, byCheck]) {
+    const run = dryRun(options);
+    assert.strictEqual(run.job.status, 'dry-run-passed', run.job.reason);
+    assert.strictEqual(run.result.status, 0, run.result.stderr);
+    assert.ok(run.job.finishedAt);
+    assert.deepStrictEqual(worktrees(run), []);
+  }
+  const stopped = dryRun({ turns: [{ exec: lock, out: { ...DONE, status: 'blocked', blocked_reason: 'x' } }] });
+  assert.strictEqual(stopped.cli('clean').status, 0);
+  assert.deepStrictEqual(worktrees(stopped), []);
+});
+
+test('stops on a nested repo without commits, and can still clean it', () => {
+  const exec = 'git init -q "sub [1]" && echo a > "sub [1]/a"';
+  const run = dryRun({ turns: [{ ...buildTurn(), exec }] });
+  needsHuman(run, /protected files changed: A sub \[1\]$/);
+  assert.strictEqual(run.cli('clean').status, 0);
+  assert.match(run.read('change.diff'), /\+hello/);
+  assert.deepStrictEqual(worktrees(run), []);
+});
+
+test('retries a failing check that leaves a file behind', () => {
+  const gate = [['sh', '-c', 'test ! -e broken.txt || { touch leftover.tmp; echo real failure; exit 1; }']];
+  const run = dryRun({ gate, turns: [buildTurn({ 'hello.txt': 'x', 'broken.txt': 'x' }), { ...buildTurn(), exec: 'rm broken.txt' }, APPROVE] });
+  assert.strictEqual(run.job.status, 'dry-run-passed', run.job.reason);
+  assert.deepStrictEqual(run.job.retries, { gate: 1, review: 0 });
+  assert.match(run.calls()[1].prompt, /real failure/);
+});
+
 test('clean carries on past a job it cannot clean', () => {
   const blocked = buildTurn({}, { status: 'blocked', blocked_reason: 'x' });
   const run = dryRun({ turns: [blocked, blocked] });

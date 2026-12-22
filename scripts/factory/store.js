@@ -68,10 +68,9 @@ function listJobs(stateDir) {
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
-/** Delete a job's files. Go marks its module cache read-only, so undo that first. */
+/** Delete a job's files. Go marks its module cache read-only, and agents can lock folders too, so undo that first. */
 function removeTree(dir) {
-  if (!fs.existsSync(dir)) return;
-  spawnSync('/bin/chmod', ['-R', 'u+w', dir]);
+  spawnSync('/bin/chmod', ['-R', 'u+rwX', dir]);
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
