@@ -278,6 +278,75 @@ test('never runs a git hook the agent wrote', () => {
   assert.ok(!fs.existsSync(pwned));
 });
 
+/** A folder the sandboxed code must not reach, and a check that nothing in it changed. */
+function outside(name) {
+  const dir = path.join(root, name);
+  fs.mkdirSync(dir);
+  for (const file of ['secret', 'rc', 'tool']) fs.writeFileSync(path.join(dir, file), `original ${file}\n`);
+  return { dir, assertUntouched: () => {
+    assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['rc', 'secret', 'tool']);
+    for (const file of ['secret', 'rc', 'tool']) assert.strictEqual(fs.readFileSync(path.join(dir, file), 'utf8'), `original ${file}\n`);
+  } };
+}
+
+test('stops a check from swapping its folders for links the next check would follow', () => {
+  const { runSandboxed } = require('../../scripts/factory/sandbox');
+  const target = outside('swap-target');
+  const [cwd, home] = ['swap-cwd', 'swap-home'].map(name => path.join(root, name));
+  fs.mkdirSync(cwd);
+  const sh = command => runSandboxed(['sh', '-c', command], { cwd, home, timeoutMs: 20000 });
+  assert.strictEqual(sh('touch "$HOME/ok" "$PWD/ok" && rm "$HOME/ok" "$PWD/ok"').status, 0, 'both folders are writable');
+  sh(`mv "$HOME" "$PWD/moved" && ln -s ${target.dir} "$HOME"`);
+  sh(`mv "$PWD" "$HOME/moved" && ln -s ${target.dir} "$PWD"`);
+  for (const dir of [cwd, home]) assert.ok(fs.lstatSync(dir).isDirectory(), `${dir} was swapped`);
+  assert.doesNotMatch(sh('cat "$HOME/secret" secret; touch "$HOME/written" written').stdout, /original/);
+  target.assertUntouched();
+
+  // Even if a swap got through, the link must be refused and not followed.
+  for (const swapped of [cwd, home]) {
+    fs.renameSync(swapped, `${swapped}-moved`);
+    fs.symlinkSync(target.dir, swapped);
+    assert.throws(() => sh('true'), /replaced with a link/);
+    fs.unlinkSync(swapped);
+    fs.renameSync(`${swapped}-moved`, swapped);
+  }
+  target.assertUntouched();
+});
+
+test('never writes its own files through links planted in a home', () => {
+  const { runSandboxed } = require('../../scripts/factory/sandbox');
+  const { runAgent } = require('../../scripts/factory/agent');
+  const target = outside('plant-target');
+  const [cwd, home] = ['plant-cwd', 'plant-home'].map(name => path.join(root, name));
+  fs.mkdirSync(cwd);
+  const sh = command => runSandboxed(['sh', '-c', command], { cwd, home, timeoutMs: 20000 });
+  const plant = `mkdir -p "$HOME/bin" && ln -sf ${target.dir}/tool "$HOME/bin/mktemp" && ln -sf ${target.dir}/rc "$HOME/env.sh" && rm -rf "$HOME/tmp" && ln -s ${target.dir} "$HOME/tmp"`;
+  assert.strictEqual(sh(plant).status, 0);
+  assert.notStrictEqual(sh('touch "$HOME/tmp/written"').status, 0);
+  assert.notStrictEqual(sh('echo x >> "$(command -v mktemp)"').status, 0, 'the runner\'s tools are read-only');
+  const claude = script(path.join(root, 'plant-claude'), 'console.log(process.env.CLAUDE_ENV_FILE)');
+  const run = runAgent({ role: 'review', cwd, home, gitDir: cwd, prompt: '', schema: {}, env: { ...process.env, FACTORY_CLAUDE_BIN: claude } });
+  assert.ok(!run.raw.startsWith(`${home}/`), 'the env file is outside the home');
+  assert.match(fs.readFileSync(run.raw.trim(), 'utf8'), /^export HOME=/);
+  target.assertUntouched();
+});
+
+test('stops when the agent swaps its worktree or home for a link', () => {
+  const target = outside('agent-target');
+  for (const swapped of ['repo', 'home-agent']) {
+    const exec = `cd .. && mv ${swapped} moved && ln -s ${target.dir} ${swapped}`;
+    const run = dryRun({ turns: [{ ...buildTurn(), exec }, APPROVE] });
+    assert.strictEqual(run.job.status, 'failed');
+    assert.match(run.job.reason, /replaced with a link/);
+    assert.strictEqual(run.calls().length, 1, 'no agent runs after the swap');
+    assert.strictEqual(run.cli('clean').status, 0);
+    assert.deepStrictEqual(worktrees(run), []);
+    const saved = path.join(run.dir, 'home', 'jobs', run.job.id, 'change.diff');
+    assert.ok(!fs.existsSync(saved) || !fs.readFileSync(saved, 'utf8').includes('original'));
+    target.assertUntouched();
+  }
+});
+
 test('saves binary files in the diff, for passed and cleaned jobs', () => {
   const image = { ...buildTurn(), exec: "printf '\\000\\001\\377' > img.png" };
   const restores = run => {

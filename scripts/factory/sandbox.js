@@ -60,9 +60,32 @@ for arg; do case "$arg" in -d|-q|-u|-dq|-qd) ;; *) exec /usr/bin/mktemp "$@" ;; 
 exec /usr/bin/mktemp "$@" "$TMPDIR/tmp.XXXXXXXXXX"
 `;
 
+/** False when `dir` is gone, or was swapped for a link to somewhere else. */
+function isInPlace(dir) {
+  try {
+    return fs.realpathSync(dir) === dir;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Agent-written code can write to its folders, so it may have swapped one for a
+ * link to a folder it can't reach. Call this before using one from outside the
+ * sandbox. Never resolve the link instead: that is what the swap is after.
+ */
+function assertInPlace(dir) {
+  if (!isInPlace(dir)) throw new Error(`${dir} is missing or was replaced with a link`);
+}
+
+/** The runner's own files for a home. Beside it, not in it, so the code using that home can't change them. */
+const toolsDir = home => `${home}-tools`;
+
 /** Prepare a throwaway home. Returns the environment that points tools at it. */
 function homeEnv(home) {
-  const [bin, tmp] = [path.join(home, 'bin'), path.join(home, 'tmp')];
+  fs.mkdirSync(home, { recursive: true });
+  assertInPlace(home);
+  const [bin, tmp] = [toolsDir(home), path.join(home, 'tmp')];
   for (const dir of [bin, tmp]) fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(bin, 'mktemp'), MKTEMP, { mode: 0o755 });
   return { HOME: home, TMPDIR: tmp, bin };
@@ -80,6 +103,7 @@ function profile({ writable, readable, localhost }) {
 (allow file-read-metadata ${hidden})
 (allow file-read* ${subpaths([...readable, ...writable])})
 (allow file-write* ${subpaths(writable)} (regex #"^/dev/(null|zero|tty|stdout|stderr|dtracehelper|fd/[0-9]+)$"))
+(deny file-write-unlink ${writable.map(p => `(literal ${JSON.stringify(p)})`).join(' ')})
 (deny mach-lookup)
 (allow mach-lookup ${names})
 (deny mach-register)
@@ -103,16 +127,17 @@ function assertAvailable() {
 }
 
 /**
- * `home` is a throwaway home. Only it and `cwd` are writable. `localhost` lets a
- * command talk to its own child processes over TCP. Anything the command leaves
- * running in its process group is killed. A process that moved to another group
- * survives, but can still only write to this `cwd` and `home`, so never reuse them
- * for another check.
+ * `home` is a throwaway home. Only it and `cwd` are writable, and both must be
+ * given as real paths. `localhost` lets a command talk to its own child processes
+ * over TCP. Anything the command leaves running in its process group is killed. A
+ * process that moved to another group survives, but can still only write to this
+ * `cwd` and `home`, so never reuse them for another check.
  */
 function runSandboxed([command, ...args], { cwd, home, readable = [], localhost = false, env = process.env, timeoutMs }) {
   assertAvailable();
+  assertInPlace(cwd);
   const { bin, ...vars } = homeEnv(home);
-  const rules = profile({ localhost, writable: [cwd, home].map(p => fs.realpathSync(p)), readable: [nodeRoot(), ...readable].map(p => fs.realpathSync(p)) });
+  const rules = profile({ localhost, writable: [cwd, home], readable: [nodeRoot(), bin, ...readable].map(p => fs.realpathSync(p)) });
   const base = safeEnv(env, { CI: 'true', ...vars });
   return spawnSync(process.execPath, [SUPERVISOR, SANDBOX_EXEC, '-p', rules, command, ...args], {
     cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024,
@@ -120,4 +145,4 @@ function runSandboxed([command, ...args], { cwd, home, readable = [], localhost 
   });
 }
 
-module.exports = { assertAvailable, homeEnv, nodeRoot, runSandboxed, safeEnv };
+module.exports = { assertAvailable, assertInPlace, homeEnv, isInPlace, nodeRoot, runSandboxed, safeEnv, toolsDir };

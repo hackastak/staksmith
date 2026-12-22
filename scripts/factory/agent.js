@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { homeEnv, nodeRoot, safeEnv } = require('./sandbox');
+const { assertInPlace, homeEnv, nodeRoot, safeEnv, toolsDir } = require('./sandbox');
 
 const MINUTE = 60 * 1000;
 const DENIED = [
@@ -46,7 +46,7 @@ function settings({ cwd, home, gitDir }) {
       excludedCommands: [],
       filesystem: {
         denyRead: ['~/'],
-        allowRead: [cwd, home, gitDir, nodeRoot()],
+        allowRead: [cwd, home, toolsDir(home), gitDir, nodeRoot()],
         allowWrite: [home],
         denyWrite: [path.join(cwd, '.git'), path.join(cwd, '.claude'), gitDir]
       },
@@ -71,8 +71,9 @@ function runAgent({ role, cwd, home, gitDir, prompt, schema, resume, env = proce
   if (resume) args.push('--resume', resume);
 
   // Claude Code sources this before each command, so builds use the throwaway home.
-  const envFile = path.join(home, 'env.sh');
+  assertInPlace(cwd);
   const { bin, ...vars } = homeEnv(home);
+  const envFile = path.join(bin, 'env.sh');
   const exports = Object.entries(vars).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`);
   fs.writeFileSync(envFile, `${exports.join('')}export PATH=${shellQuote(bin)}:"$PATH"\n`);
   const extra = { HOME: os.homedir(), CLAUDE_ENV_FILE: envFile };

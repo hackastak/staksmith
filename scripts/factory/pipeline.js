@@ -15,7 +15,7 @@ const { spawnSync } = require('child_process');
 const { runAgent } = require('./agent');
 const { lintCommitMessage, lintPullRequest } = require('./lint-message');
 const { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, reviewPrompt } = require('./prompts');
-const { assertAvailable, runSandboxed } = require('./sandbox');
+const { assertAvailable, isInPlace, runSandboxed, toolsDir } = require('./sandbox');
 const { createJob, removeTree } = require('./store');
 const { changedFiles, commonDir, createWorktree, diff, fetchMain, findWorktree, head, patch, removeWorktree, snapshot } = require('./workspace');
 
@@ -211,6 +211,7 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
       removeWorktree(copy);
       removeTree(inRoot(name));
       removeTree(home);
+      removeTree(toolsDir(home));
     }
   };
 
@@ -286,8 +287,7 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
   } catch (error) {
     store.save({ status: error instanceof NeedsHuman ? 'needs-human' : 'failed', reason: error.message });
   }
-  removeTree(cleanHome);
-  removeTree(agentHome);
+  for (const home of [cleanHome, agentHome]) for (const dir of [home, toolsDir(home)]) removeTree(dir);
   // A passed job is fully described by its saved diff. Otherwise keep the worktree to look at.
   if (job.status === 'dry-run-passed' || !work) cleanJob(repo, job, paths, store.file('.'));
   store.save({ finishedAt: new Date().toISOString() });
@@ -303,7 +303,7 @@ function cleanJob(repo, job, paths, jobDir) {
   const work = findWorktree(repo.path, path.join(real, folder));
   const copies = fs.readdirSync(real).filter(name => name.startsWith('check-')).map(name => findWorktree(repo.path, path.join(real, name, folder)));
   const saved = path.join(jobDir, 'change.diff');
-  if (work && fs.existsSync(work.dir) && !fs.existsSync(saved)) fs.writeFileSync(saved, patch(work, job.base, snapshot(work)));
+  if (work && isInPlace(work.dir) && !fs.existsSync(saved)) fs.writeFileSync(saved, patch(work, job.base, snapshot(work)));
   for (const workspace of [work, ...copies]) if (workspace) removeWorktree(workspace);
   removeTree(real);
   return true;

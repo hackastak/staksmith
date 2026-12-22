@@ -4,13 +4,16 @@
  * An agent can write anything in its worktree, including the `.git` file that
  * says where the repo is. Every command here names the git directory itself, so
  * a planted one, with its own config and hooks, is never used. Hooks are off too:
- * a relative core.hooksPath, as Husky sets, would run ones the agent wrote.
+ * a relative core.hooksPath, as Husky sets, would run ones the agent wrote. A
+ * worktree swapped for a link is refused, or git would read whatever it points at.
  */
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+
+const { assertInPlace } = require('./sandbox');
 
 const SUBMODULE = '160000';
 
@@ -20,7 +23,10 @@ function run(args, env = {}) {
   return result.stdout;
 }
 
-const git = ({ dir, gitDir }, args, env) => run(['-C', dir, `--git-dir=${gitDir}`, `--work-tree=${dir}`, ...args], env);
+function git({ dir, gitDir }, args, env) {
+  assertInPlace(dir);
+  return run(['-C', dir, `--git-dir=${gitDir}`, `--work-tree=${dir}`, ...args], env);
+}
 const commonDir = repoPath => path.resolve(repoPath, run(['-C', repoPath, 'rev-parse', '--git-common-dir']).trim());
 
 /** Look a worktree up from the repo's side. Null when it isn't registered. */
