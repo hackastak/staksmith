@@ -33,7 +33,7 @@ A prototype produces two things worth keeping, and they don't live together.
 
 **The answer → the vault.** The verdict and the question it settled go into the project note: `~/Developer/My_Notes/1. Projects/<Project>/`, fuzzy-matched from the repo name the same way the other vault skills do it (ask if it's ambiguous, never create a project folder silently). Append to the existing project note, or to the tracking ticket in `issues/` if the prototype was resolving one. If the repo uses the `github` tracker instead, the answer goes on the tracking issue.
 
-Write the verdict as *"we asked X, we learned Y, so we're doing Z"* — a paragraph, not a transcript. This is the durable part; the code is disposable by design.
+Write the verdict as _"we asked X, we learned Y, so we're doing Z"_ — a paragraph, not a transcript. This is the durable part; the code is disposable by design.
 
 **The code → a throwaway branch off main.** Create the branch (`prototype/<slug>`), move the prototype code onto it, and **stage everything — then stop.** Do not commit and do not push; hand control back and tell the user the branch name and what's staged. Leave a context pointer to the branch in the vault note so it can be found again.
 

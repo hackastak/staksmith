@@ -34,7 +34,7 @@ A **tight, one-line** message. No body, no wrapping paragraph, no trailers.
 <type>: <imperative, lower-case summary>
 ```
 
-- Starts with a **change type identifier** followed by `: `.
+- Starts with a **change type identifier** followed by a colon and one space.
 - The summary is imperative mood ("add", "fix", "remove" — not "added"/"adds"), lower-case first word, no trailing period.
 - Concise but specific: name *what* changed and, when it clarifies, *how/where* (e.g. `using Supabase auth`, `in the checkout flow`).
 - Keep the whole line short — aim for ≤ 72 characters; hard ceiling stays readable in `git log --oneline`.

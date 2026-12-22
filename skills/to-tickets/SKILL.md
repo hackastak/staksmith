@@ -77,6 +77,7 @@ Work the **frontier**: any ticket whose blockers are all done. For a purely line
 
 Do NOT close or modify any parent issue or spec.
 
+<!-- markdownlint-disable MD025 -->
 <file-ticket-template>
 
 # <NN> — <Ticket title>
@@ -91,6 +92,7 @@ Do NOT close or modify any parent issue or spec.
 - [ ] Acceptance criterion 2
 
 </file-ticket-template>
+<!-- markdownlint-enable MD025 -->
 
 <issue-template>
 

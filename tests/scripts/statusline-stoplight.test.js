@@ -30,6 +30,7 @@ function render(payload) {
     input: JSON.stringify(payload),
     encoding: 'utf8',
   });
+  // eslint-disable-next-line no-control-regex
   return out.replace(/\x1b\[[0-9;]*m/g, '').trim();
 }
 
@@ -43,7 +44,7 @@ test('7-day gauge uses the context bar style and does not steal context %', () =
   });
   assert.match(line, /ctx ▓▓▓▓▓░░░ 61%/);
   assert.match(line, /7d ▓▓▓░░░░░ 41%/);
-  assert.match(line, /🧠 Opus  7d ▓▓▓░░░░░ 41%/);
+  assert.match(line, /🧠 Opus {2}7d ▓▓▓░░░░░ 41%/);
   assert.doesNotMatch(line, /ctx ▓░░░░░░░ 12%/);
 });
 
