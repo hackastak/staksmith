@@ -1,0 +1,21 @@
+{
+  "hackatrak": {
+    "path": "~/Developer/Hackatrak",
+    "github": "hackastak/hackatrak",
+    "setup": [],
+    "gate": [["make", "check"]],
+    "agentCommands": ["go test *", "go build *", "go vet *", "gofmt *", "make check", "make test", "make lint"],
+    "protected": ["Makefile", ".golangci.yml", ".goreleaser.yaml"],
+    "tests": ["**/*_test.go", "**/testdata/**"]
+  },
+  "hackafolio": {
+    "path": "~/Developer/hackafolio",
+    "github": "hackastak/hackafolio",
+    "extraTypes": ["content"],
+    "setup": [["pnpm", "install", "--frozen-lockfile"]],
+    "gate": [["pnpm", "typecheck"], ["pnpm", "lint"], ["pnpm", "test"], ["pnpm", "build"]],
+    "agentCommands": ["pnpm typecheck", "pnpm lint", "pnpm test", "pnpm test *", "pnpm build"],
+    "protected": ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "eslint.config.*", "vitest.config.*", "next.config.*"],
+    "tests": ["**/*.test.*", "**/*.spec.*", "**/__snapshots__/**"]
+  }
+}

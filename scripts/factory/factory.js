@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+/**
+ * factory - turn a GitHub issue into a tested, reviewed change.
+ *
+ * Usage:
+ *   node scripts/factory/factory.js run <repo> <issue> --dry-run
+ *   node scripts/factory/factory.js status [--json]
+ *
+ * Only dry runs exist so far: the job stops with a proposed commit message, PR
+ * text and diff. It never commits, pushes or writes to GitHub.
+ *
+ * Exit codes: 0 passed, 1 needs a human or failed, 2 usage error.
+ */
+
+const { loadRepo, paths } = require('./config');
+const { runJob } = require('./pipeline');
+const { acquireLock, listJobs } = require('./store');
+
+const USAGE = 'usage: factory run <repo> <issue> --dry-run | factory status [--json]';
+const money = value => `$${value.toFixed(2)}`;
+
+function run(args) {
+  const [name, issue, ...flags] = args;
+  if (!name || !/^[1-9]\d*$/.test(issue || '') || flags.join(' ') !== '--dry-run') {
+    console.error(flags.length === 0 && issue ? `only dry runs are supported, add --dry-run\n${USAGE}` : USAGE);
+    return 2;
+  }
+  const repo = loadRepo(name);
+  const release = acquireLock(paths().state);
+  try {
+    const { job, dir } = runJob({ repo, issueNumber: Number(issue), paths: paths(), log: line => console.log(`[factory] ${line}`) });
+    console.log(`\n${job.status}: ${job.repo} #${job.issue} ${job.title}`);
+    if (job.reason) console.log(`reason:   ${job.reason}`);
+    console.log(`cost:     ${money(job.costUsd)} (estimate), retries: gate ${job.retries.gate}, review ${job.retries.review}`);
+    if (job.worktree) console.log(`worktree: ${job.worktree}`);
+    console.log(`job:      ${dir}`);
+    return job.status === 'dry-run-passed' ? 0 : 1;
+  } finally {
+    release();
+  }
+}
+
+function status(args) {
+  const jobs = listJobs(paths().state);
+  if (args[0] === '--json') console.log(JSON.stringify(jobs, null, 2));
+  else if (jobs.length === 0) console.log('no factory jobs yet');
+  else for (const job of jobs) console.log(`${job.status.padEnd(15)} ${job.stage.padEnd(9)} ${money(job.costUsd).padStart(6)}  ${job.repo} #${job.issue} ${job.title}`);
+  return 0;
+}
+
+function main() {
+  const [command, ...args] = process.argv.slice(2);
+  try {
+    if (command === 'run') process.exitCode = run(args);
+    else if (command === 'status') process.exitCode = status(args);
+    else {
+      console.error(USAGE);
+      process.exitCode = 2;
+    }
+  } catch (error) {
+    console.error(`[factory] ${error.message}`);
+    process.exitCode = 1;
+  }
+}
+
+main();
