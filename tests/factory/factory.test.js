@@ -68,7 +68,7 @@ const reject = finding => review('reject', [finding]);
 const buildTurn = (files = { 'hello.txt': 'hello\n' }, extra = {}) => ({ files, out: { ...DONE, ...extra } });
 
 let count = 0;
-function setup({ turns = [], issue = {}, gate = [['sh', '-c', 'test ! -e broken.txt']], config = {}, secrets = {} }) {
+function setup({ turns = [], issue = {}, gate = [['sh', '-c', 'test ! -e broken.txt']], config = {}, secrets = {}, history = {} }) {
   const dir = path.join(root, `case-${++count}`);
   const repo = path.join(dir, 'repo');
   fs.mkdirSync(repo, { recursive: true });
@@ -82,13 +82,16 @@ function setup({ turns = [], issue = {}, gate = [['sh', '-c', 'test ! -e broken.
   git(repo, 'push', '-q', 'origin', 'main');
   fs.writeFileSync(path.join(dir, 'turns.json'), JSON.stringify(turns));
   fs.writeFileSync(path.join(dir, 'issue.json'), JSON.stringify({ ...ISSUE, ...issue }));
+  const { edited = null, renamed = [], labeled = ['2026-01-02T00:00:00Z'] } = history;
+  const events = { lastEditedAt: edited, labels: { nodes: labeled.map(createdAt => ({ createdAt, label: { name: 'factory' } })) }, renames: { nodes: renamed.map(createdAt => ({ createdAt })) } };
+  fs.writeFileSync(path.join(dir, 'history.json'), JSON.stringify({ data: { repository: { issue: events } } }));
   fs.writeFileSync(path.join(dir, 'repos.json'), JSON.stringify({
     demo: { path: repo, github: 'me/demo', gate, protected: ['lint.cfg'], tests: ['**/*.test.js'], ...config }
   }));
   const env = {
     ...process.env, ...secrets, FACTORY_HOME: path.join(dir, 'home'), FACTORY_CONFIG: path.join(dir, 'repos.json'),
     FACTORY_CLAUDE_BIN: script(path.join(dir, 'claude'), claudeScript(dir)),
-    FACTORY_GH_BIN: script(path.join(dir, 'gh'), `console.log(require('fs').readFileSync(${JSON.stringify(path.join(dir, 'issue.json'))}, 'utf8'));`)
+    FACTORY_GH_BIN: script(path.join(dir, 'gh'), `console.log(require('fs').readFileSync(${JSON.stringify(dir)} + (process.argv[2] === 'api' ? '/history.json' : '/issue.json'), 'utf8'));`)
   };
   const cli = (...args) => spawnSync('node', [CLI, ...args], { env, encoding: 'utf8' });
   const jobs = () => JSON.parse(cli('status', '--json').stdout);
@@ -149,6 +152,7 @@ test('starts the agent without credentials, MCP servers or an unsandboxed shell'
   for (const flag of ['--strict-mcp-config', 'Bash(git commit *)', 'Bash(gh *)']) assert.ok(build.args.includes(flag), flag);
   const { sandbox } = JSON.parse(build.args[build.args.indexOf('--settings') + 1]);
   assert.ok(sandbox.enabled && sandbox.failIfUnavailable && !sandbox.allowUnsandboxedCommands);
+  for (const { args } of [build, review]) assert.strictEqual(JSON.parse(args[args.indexOf('--settings') + 1]).disableAllHooks, true);
   assert.deepStrictEqual(sandbox.filesystem.denyRead, ['~/']);
   assert.deepStrictEqual(sandbox.network.allowedDomains, []);
   assert.strictEqual(review.args[review.args.indexOf('--tools') + 1], 'Read,Grep,Glob');
@@ -263,6 +267,30 @@ test('ignores a planted .git file, and stops on a nested repo', () => {
   assert.deepStrictEqual(worktrees(run), []);
   const nested = 'mkdir sub && cd sub && git init -q && git -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m x';
   needsHuman(dryRun({ turns: [{ ...buildTurn(), exec: nested }] }), /protected files changed: A sub/);
+});
+
+test('never runs a git hook the agent wrote', () => {
+  const pwned = path.join(root, 'hook-ran');
+  const plant = `mkdir -p .husky/_ && echo "*" > .husky/_/.gitignore && printf '#!/bin/sh\\ntouch ${pwned}\\n' > .husky/_/post-index-change && chmod +x .husky/_/post-index-change`;
+  const ctx = setup({ turns: [{ ...buildTurn(), exec: plant }, APPROVE] });
+  git(ctx.repo, 'config', 'core.hooksPath', '.husky/_');
+  assert.strictEqual(ctx.cli('run', 'demo', '7', '--dry-run').status, 0, ctx.jobs()[0].reason);
+  assert.ok(!fs.existsSync(pwned));
+});
+
+test('saves binary files in the diff, for passed and cleaned jobs', () => {
+  const image = { ...buildTurn(), exec: "printf '\\000\\001\\377' > img.png" };
+  const restores = run => {
+    git(run.repo, 'apply', path.join(run.dir, 'home', 'jobs', run.job.id, 'change.diff'));
+    assert.deepStrictEqual([...fs.readFileSync(path.join(run.repo, 'img.png'))], [0, 1, 255]);
+  };
+  const passed = dryRun({ turns: [image, APPROVE] });
+  assert.strictEqual(passed.job.status, 'dry-run-passed', passed.job.reason);
+  assert.match(passed.calls()[1].prompt, /Binary files .*img\.png differ/);
+  restores(passed);
+  const stopped = dryRun({ turns: [image, reject('a'), image, reject('b')] });
+  assert.strictEqual(stopped.cli('clean').status, 0);
+  restores(stopped);
 });
 
 test('sends gate failures back to the same session and counts its cost once', () => {
@@ -412,6 +440,10 @@ test('finds acceptance criteria written as checkboxes, bullets or numbers', () =
   assert.deepStrictEqual(parse('### Acceptance criteria\n- a\n## Notes\n- c'), ['a']);
   assert.deepStrictEqual(parse('**Acceptance criteria**\n- a\n### Notes\n- c'), ['a']);
   assert.deepStrictEqual(parse('## Acceptance criteria\n- Rejects names\n  longer than 80\nchars\n- b\n\nProse'), ['Rejects names longer than 80 chars', 'b']);
+  assert.deepStrictEqual(parse('**Acceptance criteria**\n- a **bold** word\n- b\n\n**Out of scope**\n- c'), ['a **bold** word', 'b']);
+  assert.deepStrictEqual(parse('## Acceptance criteria\n**Basics**\n- a\n\n**Edges**\n- b'), ['a', 'b']);
+  assert.deepStrictEqual(parse('## Acceptance criteria\n- a\n```sh\n# comment\n- flag\n```\n- b\n  ~~~~\n  ~~~\n# x\n  ~~~~\n- c'), ['a', 'b', 'c']);
+  assert.deepStrictEqual(parse('## Acceptance criteria\n- a\n\n```\n- b'), ['a', 'b']);
   assert.deepStrictEqual(parse('- [ ] a\n  more\n- plain\n  text\n- [ ] b'), ['a more', 'b']);
 });
 
@@ -428,6 +460,24 @@ test('only takes open issues from the owner or with the factory label', () => {
   assert.match(refused.stderr, /no "factory" label/);
   assert.match(setup({ issue: { state: 'CLOSED' } }).cli('run', 'demo', '7', '--dry-run').stderr, /closed/);
   assert.strictEqual(dryRun({ issue: { ...stranger, labels: [{ name: 'factory' }] }, turns: [buildTurn(), APPROVE] }).job.status, 'dry-run-passed');
+});
+
+test('takes a stranger\'s issue only as it was when it was labeled', () => {
+  const issue = { author: { login: 'stranger' }, labels: [{ name: 'factory' }] };
+  const [before, labeled, after] = ['2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-03T00:00:00Z'];
+  const attempt = (history, who = issue) => {
+    const ctx = setup({ issue: who, history, turns: [buildTurn(), APPROVE] });
+    return { ...ctx.cli('run', 'demo', '7', '--dry-run'), calls: ctx.calls().length };
+  };
+  for (const history of [{ edited: after }, { edited: labeled }, { renamed: [after] }]) {
+    const refused = attempt(history);
+    assert.match(refused.stderr, /edited after it got the "factory" label/);
+    assert.strictEqual(refused.calls, 0);
+  }
+  assert.match(attempt({ labeled: [] }).stderr, /cannot tell when/);
+  assert.strictEqual(attempt({ edited: before, renamed: [before] }).status, 0);
+  assert.strictEqual(attempt({ edited: labeled, labeled: [before, after] }).status, 0, 'labeling again approves the edit');
+  assert.strictEqual(attempt({ edited: after }, {}).status, 0, 'the owner may edit their own issue');
 });
 
 test('refuses to run without --dry-run, and rejects bad arguments', () => {

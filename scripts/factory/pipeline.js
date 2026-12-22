@@ -17,7 +17,7 @@ const { lintCommitMessage, lintPullRequest } = require('./lint-message');
 const { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, reviewPrompt } = require('./prompts');
 const { assertAvailable, runSandboxed } = require('./sandbox');
 const { createJob, removeTree } = require('./store');
-const { changedFiles, commonDir, createWorktree, diff, fetchMain, findWorktree, head, removeWorktree, snapshot } = require('./workspace');
+const { changedFiles, commonDir, createWorktree, diff, fetchMain, findWorktree, head, patch, removeWorktree, snapshot } = require('./workspace');
 
 const MAX_RETRIES = { gate: 2, review: 1 };
 const GATE_TIMEOUT_MS = 20 * 60 * 1000;
@@ -26,16 +26,45 @@ const ALWAYS_PROTECTED = ['.github/**', '**/.claude/**', '**/.mcp.json', '**/CLA
 /** Stops the job and leaves the worktree for a person to look at. */
 class NeedsHuman extends Error {}
 
+const HISTORY_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { issue(number: $number) {
+    lastEditedAt
+    labels: timelineItems(last: 100, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } }
+    renames: timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { createdAt } } }
+  } }
+}`;
+
+/**
+ * The label approves the text as it was, and the author can still edit it. Call
+ * this after reading the issue, so an edit made in between is caught.
+ */
+function assertUnchangedSinceLabel(repo, number, gh) {
+  const [owner, name] = repo.github.split('/');
+  const { lastEditedAt, labels, renames } = gh([
+    'api', 'graphql', '-f', `query=${HISTORY_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`
+  ]).data.repository.issue;
+  const latest = times => Math.max(0, ...times.filter(Boolean).map(time => Date.parse(time)));
+  const labeled = latest(labels.nodes.filter(node => node.label.name === 'factory').map(node => node.createdAt));
+  const edited = latest([lastEditedAt, ...renames.nodes.map(node => node.createdAt)]);
+  if (labeled === 0) throw new Error(`cannot tell when issue #${number} got its "factory" label, remove it and add it again`);
+  // Times are in whole seconds, so a tie counts as edited.
+  if (edited >= labeled) throw new Error(`issue #${number} was edited after it got the "factory" label, read it again, then remove the label and add it back`);
+}
+
 function fetchIssue(repo, number, env = process.env) {
-  const args = ['issue', 'view', String(number), '-R', repo.github, '--json', 'number,title,body,state,author,labels'];
-  const result = spawnSync(env.FACTORY_GH_BIN || 'gh', args, { encoding: 'utf8', timeout: 60000, env });
-  if (result.status !== 0) throw new Error(`cannot read issue #${number}: ${(result.stderr || result.error?.message || '').trim()}`);
-  const issue = JSON.parse(result.stdout);
+  const gh = args => {
+    const result = spawnSync(env.FACTORY_GH_BIN || 'gh', args, { encoding: 'utf8', timeout: 60000, env });
+    if (result.status !== 0) throw new Error(`cannot read issue #${number}: ${(result.stderr || result.error?.message || '').trim()}`);
+    return JSON.parse(result.stdout);
+  };
+  const issue = gh(['issue', 'view', String(number), '-R', repo.github, '--json', 'number,title,body,state,author,labels']);
   if (issue.state !== 'OPEN') throw new Error(`issue #${number} is ${issue.state.toLowerCase()}`);
   const owner = repo.github.split('/')[0].toLowerCase();
-  const labeled = issue.labels.some(label => label.name === 'factory');
-  if (!labeled && issue.author.login.toLowerCase() !== owner) {
-    throw new Error(`issue #${number} was written by ${issue.author.login} and has no "factory" label`);
+  if (issue.author.login.toLowerCase() !== owner) {
+    if (!issue.labels.some(label => label.name === 'factory')) {
+      throw new Error(`issue #${number} was written by ${issue.author.login} and has no "factory" label`);
+    }
+    assertUnchangedSinceLabel(repo, number, gh);
   }
   if (acceptanceCriteria(issue).length === 0) {
     throw new Error(`issue #${number} has no acceptance criteria to review against, add a list under an "Acceptance criteria" heading`);
@@ -225,11 +254,10 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
       });
 
       const outcome = gate.problems.length > 0 ? gate : inCleanCopy(base, tree, copy => {
-        const change = diff(copy, base, tree);
-        const review = agent('review', { cwd: copy.dir, prompt: reviewPrompt(issue, change), schema: REVIEW_SCHEMA }).data;
+        const review = agent('review', { cwd: copy.dir, prompt: reviewPrompt(issue, diff(copy, base, tree)), schema: REVIEW_SCHEMA }).data;
         if (snapshot(copy) !== tree || head(copy) !== base) throw new NeedsHuman('the code changed during review');
         store.save({ criteria: review.criteria });
-        return { kind: 'review', problems: reviewProblems(review, criteria), done: { pullRequest: gate.pullRequest, files, change, notes: review.findings } };
+        return { kind: 'review', problems: reviewProblems(review, criteria), done: { pullRequest: gate.pullRequest, files, change: patch(copy, base, tree), notes: review.findings } };
       });
 
       if (outcome.problems.length === 0) return outcome.done;
@@ -275,7 +303,7 @@ function cleanJob(repo, job, paths, jobDir) {
   const work = findWorktree(repo.path, path.join(real, folder));
   const copies = fs.readdirSync(real).filter(name => name.startsWith('check-')).map(name => findWorktree(repo.path, path.join(real, name, folder)));
   const saved = path.join(jobDir, 'change.diff');
-  if (work && fs.existsSync(work.dir) && !fs.existsSync(saved)) fs.writeFileSync(saved, diff(work, job.base, snapshot(work)));
+  if (work && fs.existsSync(work.dir) && !fs.existsSync(saved)) fs.writeFileSync(saved, patch(work, job.base, snapshot(work)));
   for (const workspace of [work, ...copies]) if (workspace) removeWorktree(workspace);
   removeTree(real);
   return true;

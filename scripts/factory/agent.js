@@ -20,7 +20,8 @@ const DENIED = [
   'Bash(git stash *)', 'Bash(git config *)', 'Bash(gh *)',
   'Read(**/.env)', 'Read(**/.env.*)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(~/.ssh/**)', 'Read(~/.aws/**)'
 ];
-// The review loads no project settings: their hooks would run outside the sandbox.
+// Only the build loads project settings, for CLAUDE.md. Hooks are off in both: they
+// run outside the sandbox, and could call a script the agent has edited.
 const ROLES = {
   build: { tools: 'Bash,Read,Edit,Write,Grep,Glob', sources: 'project', mode: 'acceptEdits', budgetUsd: 5, timeoutMs: 45 * MINUTE },
   review: { tools: 'Read,Grep,Glob', sources: '', mode: 'dontAsk', budgetUsd: 2, timeoutMs: 15 * MINUTE }
@@ -35,6 +36,7 @@ function findExecutable(name, env) {
 
 function settings({ cwd, home, gitDir }) {
   return {
+    disableAllHooks: true,
     attribution: { commit: '', pr: '', sessionUrl: false },
     sandbox: {
       enabled: true,

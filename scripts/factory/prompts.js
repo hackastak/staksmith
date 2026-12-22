@@ -31,13 +31,28 @@ const REVIEW_SCHEMA = {
   required: ['criteria', 'verdict', 'findings']
 };
 
+/** Blank out fenced code, whose `#` and `-` lines aren't headings or items. A fence that never closes is left as text. */
+function withoutCode(lines) {
+  const kept = [...lines];
+  for (let i = 0; i < kept.length; i++) {
+    const fence = /^\s*(`{3,}(?=[^`]*$)|~{3,})/.exec(kept[i])?.[1];
+    if (!fence) continue;
+    const closing = new RegExp(`^\\s*${fence[0]}{${fence.length},}\\s*$`);
+    const end = kept.findIndex((line, n) => n > i && closing.test(line));
+    if (end === -1) continue;
+    kept.fill('', i, end + 1);
+    i = end;
+  }
+  return kept;
+}
+
 /**
  * The issue's acceptance criteria: every list item under an "Acceptance
  * criteria" heading and its subheadings, or every checkbox when there is no such
  * heading. An item that wraps onto more lines is joined into one.
  */
 function acceptanceCriteria(issue) {
-  const lines = issue.body.split(/\r?\n/);
+  const lines = withoutCode(issue.body.split(/\r?\n/));
   const start = lines.findIndex(line => /^(#+\s*|\*\*)acceptance criteria\b/i.test(line.trim()));
   const items = (list, pattern) => {
     const found = [];
@@ -56,9 +71,11 @@ function acceptanceCriteria(issue) {
   };
   if (start === -1) return items(lines, /^\s*[-*+] \[[ xX]\]\s+(.+)$/);
   const rest = lines.slice(start + 1);
-  // Only a heading of the same or a higher level ends the section. A bold line has no level, so any heading ends it.
+  // Only a heading of the same or a higher level ends the section. A bold line has
+  // no level, so any heading or other bold line ends it.
   const level = /^#*/.exec(lines[start].trim())[0].length || Infinity;
   const end = rest.findIndex(line => {
+    if (level === Infinity && /^\*\*[^*]+\*\*:?\s*$/.test(line)) return true;
     const heading = /^(#+)\s/.exec(line);
     return heading && heading[1].length <= level;
   });

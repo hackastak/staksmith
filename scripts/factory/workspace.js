@@ -3,7 +3,8 @@
  *
  * An agent can write anything in its worktree, including the `.git` file that
  * says where the repo is. Every command here names the git directory itself, so
- * a planted one, with its own config and hooks, is never used.
+ * a planted one, with its own config and hooks, is never used. Hooks are off too:
+ * a relative core.hooksPath, as Husky sets, would run ones the agent wrote.
  */
 
 const fs = require('fs');
@@ -14,7 +15,7 @@ const { spawnSync } = require('child_process');
 const SUBMODULE = '160000';
 
 function run(args, env = {}) {
-  const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env } });
+  const result = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env } });
   if (result.status !== 0) throw new Error(`git failed: ${(result.stderr || result.error?.message || '').trim()}`);
   return result.stdout;
 }
@@ -71,7 +72,11 @@ function snapshot(workspace) {
 }
 
 const head = workspace => git(workspace, ['rev-parse', 'HEAD']).trim();
-const diff = (workspace, base, tree) => git(workspace, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', base, tree]);
+const DIFF = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames'];
+/** For reading. Binary files are only named. */
+const diff = (workspace, base, tree) => git(workspace, [...DIFF, base, tree]);
+/** For saving. Holds binary files too, so `git apply` can recreate the whole change. */
+const patch = (workspace, base, tree) => git(workspace, [...DIFF, '--binary', base, tree]);
 
 /**
  * Renames show up as delete plus add, so moving a test counts as removing it.
@@ -87,4 +92,4 @@ function changedFiles(workspace, base, tree) {
   return files;
 }
 
-module.exports = { changedFiles, commonDir, createWorktree, diff, fetchMain, findWorktree, head, removeWorktree, snapshot };
+module.exports = { changedFiles, commonDir, createWorktree, diff, fetchMain, findWorktree, head, patch, removeWorktree, snapshot };
