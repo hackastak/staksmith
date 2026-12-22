@@ -124,6 +124,86 @@ _ci_token() {
     esac
 }
 
+# Look up the PR for a checkout and store it in a cache file. Run this in the
+# background: it calls `gh`, which takes a second or more.
+#   $1 checkout directory   $2 cache file
+_refresh_pr_cache() {
+    local dir="$1" cache="$2" lock="$2.lock" line="" prev_state="" sha num origin host="" mtime
+    # Join with \x1f, not tab: `read` collapses runs of tabs, so an empty
+    # reviewDecision would swallow the CI field. CI is reduced to one word here
+    # so the render path only maps a token: any failure → FAILURE, else any
+    # unfinished → PENDING, else SUCCESS. No checks → empty → no CI token.
+    local fields=number,url,isDraft,state,reviewDecision,statusCheckRollup
+    local format='[(.number|tostring),.url,(.isDraft|tostring),.state,(.reviewDecision//""),
+        ( [.statusCheckRollup[]? | (.conclusion // .state // "")] as $c
+          | if   ($c | any(. == "FAILURE" or . == "ERROR" or . == "CANCELLED" or . == "TIMED_OUT" or . == "ACTION_REQUIRED")) then "FAILURE"
+            elif ($c | any(. == "PENDING" or . == "QUEUED" or . == "IN_PROGRESS" or . == "EXPECTED" or . == "")) then "PENDING"
+            elif ($c | length) == 0 then ""
+            else "SUCCESS" end )
+        ] | @tsv'
+
+    mkdir -p "$STATE_DIR/pr-cache"
+    # One lookup at a time per entry. Renders come ~3/sec and each sees a stale
+    # entry until the first lookup lands, so without this they pile up. A lock
+    # older than the live TTL belongs to a lookup that died.
+    if ! mkdir "$lock" 2>/dev/null; then
+        mtime=$(_mtime "$lock"); [[ "$mtime" =~ ^[0-9]+$ ]] || return 0
+        [[ $(( $(date +%s) - mtime )) -ge "$PR_CACHE_LIVE_TTL_SEC" ]] || return 0
+        rmdir "$lock" 2>/dev/null
+        mkdir "$lock" 2>/dev/null || return 0
+    fi
+
+    if command -v gh >/dev/null 2>&1; then
+        # Point gh at the origin's host, or it defaults to github.com. Falls back
+        # to an already-set GH_HOST, then github.com.
+        origin=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
+        case "$origin" in
+            http://*|https://*)  host=$(printf '%s' "$origin" | sed -E 's#^https?://([^/@]+@)?([^/]+)/.*#\2#') ;;
+            ssh://*@*|*@*:*)     host=$(printf '%s' "$origin" | sed -E 's#^(ssh://)?[^@]+@([^/:]+)[:/].*#\2#') ;;
+        esac
+        host="${host:-${GH_HOST:-github.com}}"
+
+        line=$(cd "$dir" && GH_HOST="$host" gh pr view --json "$fields" --jq "$format" 2>/dev/null | tr '\t' '\037')
+        # `gh pr view` goes by branch NAME, so it misses when a worktree's branch
+        # is named differently from the PR's. Ask which PR holds the HEAD commit
+        # instead: the single open one, else the only match. This uses the REST
+        # commit lookup because searching PRs with their commits and checks costs
+        # enough GraphQL points to use up the hourly limit. REST also returns the
+        # PR that a merge commit merged, which isn't the PR being worked on.
+        if [[ -z "$line" ]]; then
+            sha=$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)
+            if [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then
+                num=$(cd "$dir" && GH_HOST="$host" gh api "repos/{owner}/{repo}/commits/$sha/pulls" \
+                    --jq '[ .[] | select(.merge_commit_sha != "'"$sha"'") ] as $matches
+                          | [ $matches[] | select(.state == "open") ] as $open
+                          | if ($open | length) == 1 then $open[0].number
+                            elif ($open | length) > 1 then empty
+                            elif ($matches | length) == 1 then $matches[0].number
+                            else empty end' 2>/dev/null)
+                # On an error gh prints the response body, so check for a number.
+                if [[ "$num" =~ ^[1-9][0-9]*$ ]]; then
+                    line=$(cd "$dir" && GH_HOST="$host" gh pr view "$num" --json "$fields" --jq "$format" 2>/dev/null | tr '\t' '\037')
+                fi
+            fi
+        fi
+    fi
+
+    if [[ -n "$line" ]]; then
+        printf '%s' "$line" > "$cache"
+    else
+        # Nothing found, or no gh. Keep a MERGED/CLOSED entry: deleting the branch
+        # after a merge makes the lookup come back empty, but the link is still
+        # good. Renew its mtime so it isn't looked up on every render.
+        [[ -r "$cache" ]] && IFS=$'\x1f' read -r _ _ _ prev_state _ < "$cache" 2>/dev/null
+        if [[ "$prev_state" == "MERGED" || "$prev_state" == "CLOSED" ]]; then
+            touch "$cache" 2>/dev/null
+        else
+            printf 'none' > "$cache"
+        fi
+    fi
+    rmdir "$lock" 2>/dev/null
+}
+
 # ── Read stdin JSON (bash regex, zero forks — matches statusline-hook.sh) ──
 # jq was one fork per render (~3/sec); these matches are fork-free. Matches the
 # "current_dir" key by name anywhere in the blob — assumes a single such key
@@ -728,103 +808,7 @@ elif [[ -n "$pr_branch" && -n "$pr_dir" ]]; then
         if [[ "$cache_refresh_needed" == true && "${STATUSLINE_NO_REFRESH:-}" != "1" ]]; then
             # Background refresh on miss/stale. STATUSLINE_NO_REFRESH=1 disables it
             # (test suite; see test-statusline.sh) and fully silences gh.
-            (
-                mkdir -p "$STATE_DIR/pr-cache"
-                if command -v gh >/dev/null 2>&1; then
-                    # Fields 1–5 as before; field 6 is the CI rollup. gh's
-                    # statusCheckRollup is an ARRAY of individual checks — reduce
-                    # it to ONE word here (cached), so the hot render path just
-                    # maps a single token. Rollup rule: any FAILURE/ERROR/CANCELLED
-                    # → FAILURE; else any PENDING/QUEUED/IN_PROGRESS → PENDING; else
-                    # SUCCESS; empty array (no checks) → empty field → no CI token.
-                    # Joined with \x1f (unit separator), NOT \t: the reader's `read`
-                    # collapses runs of a whitespace-class delim, so a \t would let
-                    # an empty reviewDecision eat the CI field. \x1f is non-whitespace.
-                    # Derive GH_HOST from pr_dir's origin remote so cross-repo PRs on
-                    # the origin host resolve correctly (without this, gh defaults to
-                    # github.com, 401s, and cached_url stays empty → no OSC-8 link).
-                    # Falls back to an already-set GH_HOST, then github.com.
-                    _pr_origin_url=$(git -C "$pr_dir" remote get-url origin 2>/dev/null || true)
-                    _pr_gh_host=""
-                    case "$_pr_origin_url" in
-                        http://*|https://*)
-                            _pr_gh_host=$(printf '%s' "$_pr_origin_url" | sed -E 's#^https?://([^/@]+@)?([^/]+)/.*#\2#')
-                            ;;
-                        ssh://*@*|*@*:*)
-                            _pr_gh_host=$(printf '%s' "$_pr_origin_url" | sed -E 's#^(ssh://)?[^@]+@([^/:]+)[:/].*#\2#')
-                            ;;
-                    esac
-                    _pr_gh_host="${_pr_gh_host:-${GH_HOST:-github.com}}"
-                    line=$(cd "$pr_dir" && GH_HOST="$_pr_gh_host" gh pr view --json number,url,isDraft,state,reviewDecision,statusCheckRollup \
-                        --jq '[(.number|tostring),.url,(.isDraft|tostring),.state,(.reviewDecision//""),
-                              ( [.statusCheckRollup[]? | (.conclusion // .state // "")] as $c
-                                | if   ($c | any(. == "FAILURE" or . == "ERROR" or . == "CANCELLED" or . == "TIMED_OUT" or . == "ACTION_REQUIRED")) then "FAILURE"
-                                  elif ($c | any(. == "PENDING" or . == "QUEUED" or . == "IN_PROGRESS" or . == "EXPECTED" or . == "")) then "PENDING"
-                                  elif ($c | length) == 0 then ""
-                                  else "SUCCESS" end )
-                              ] | @tsv' 2>/dev/null | tr '\t' '\037' || echo "none")
-                    [[ -z "$line" ]] && line="none"
-                    # headRefName fallback: `gh pr view` keys off the checked-out branch
-                    # NAME and misses when a foreign-repo worktree branch differs from the
-                    # PR headRefName. Bridge by matching the HEAD commit SHA against open
-                    # PRs' commits - name-independent. Forks stay in this background
-                    # subshell; the render path is unaffected.
-                    if [[ "$line" == "none" ]]; then
-                        _head_sha=$(git -C "$pr_dir" rev-parse HEAD 2>/dev/null || true)
-                        if [[ "$_head_sha" =~ ^[0-9a-f]{7,40}$ ]]; then
-                            _sha_line=$(cd "$pr_dir" && GH_HOST="$_pr_gh_host" \
-                                gh pr list --state all --search "$_head_sha" \
-                                    --json number,url,isDraft,state,reviewDecision,statusCheckRollup,commits \
-                                    --jq '[ .[] | select(any(.commits[]?; .oid == "'"$_head_sha"'")) ] as $matches
-                                          | [ $matches[] | select(.state == "OPEN") ] as $open
-                                          | if ($open | length) == 1 then $open[0]
-                                            elif ($open | length) > 1 then empty
-                                            elif ($matches | length) == 1 then $matches[0]
-                                            else empty end
-                                          | [(.number|tostring),.url,(.isDraft|tostring),.state,(.reviewDecision//""),
-                                             ( [.statusCheckRollup[]? | (.conclusion // .state // "")] as $c
-                                               | if   ($c | any(. == "FAILURE" or . == "ERROR" or . == "CANCELLED" or . == "TIMED_OUT" or . == "ACTION_REQUIRED")) then "FAILURE"
-                                                 elif ($c | any(. == "PENDING" or . == "QUEUED" or . == "IN_PROGRESS" or . == "EXPECTED" or . == "")) then "PENDING"
-                                                 elif ($c | length) == 0 then ""
-                                                 else "SUCCESS" end )
-                                            ] | @tsv' 2>/dev/null | tr '\t' '\037' || true)
-                            [[ -n "$_sha_line" ]] && line="$_sha_line"
-                        fi
-                    fi
-                    # Preserve a terminal (MERGED/CLOSED) cache entry when gh returns
-                    # empty — the common squash-merge-and-delete-branch flow makes
-                    # `gh pr view` return nothing (branch gone), but the PR itself
-                    # still exists and its URL is already in the cache. Overwriting
-                    # to "none" would kill the clickable ✓merged link; preserving
-                    # lets the terminal entry age out naturally (long 600s TTL) and
-                    # keeps the link alive after the ship.
-                    if [[ "$line" == "none" && -r "$cache_file" ]]; then
-                        _prev_state=""
-                        IFS=$'\x1f' read -r _ _ _ _prev_state _ < "$cache_file" 2>/dev/null || true
-                        if [[ "$_prev_state" == "MERGED" || "$_prev_state" == "CLOSED" ]]; then
-                            # Preserve the terminal entry but bump its mtime so the TTL
-                            # window resets from now. Without the touch the stale mtime
-                            # keeps triggering refreshes on every render until the entry
-                            # is purged by the 24h sweep rather than the 600s TTL.
-                            touch "$cache_file" 2>/dev/null || true
-                            line=""   # content already up-to-date; skip the printf write
-                        fi
-                    fi
-                    [[ -n "$line" ]] && printf '%s' "$line" > "$cache_file"
-                else
-                    # gh not available — only write "none" if there's no
-                    # existing terminal entry to preserve.
-                    _gh_absent_state=""
-                    [[ -r "$cache_file" ]] && IFS=$'\x1f' read -r _ _ _ _gh_absent_state _ < "$cache_file" 2>/dev/null || true
-                    if [[ "$_gh_absent_state" != "MERGED" && "$_gh_absent_state" != "CLOSED" ]]; then
-                        printf 'none' > "$cache_file"
-                    else
-                        # Bump mtime so the TTL window resets — same reason as
-                        # the gh-available preservation path above.
-                        touch "$cache_file" 2>/dev/null || true
-                    fi
-                fi
-            ) &>/dev/null &
+            _refresh_pr_cache "$pr_dir" "$cache_file" &>/dev/null &
         fi
     fi
 fi
@@ -836,7 +820,7 @@ fi
 #    Cache key schema is identical to the primary block (session:dir:branch SHA1)
 #    so the two blocks always resolve the same file for a given worktree.
 #    NOTE: keep this block in sync with the primary PR-segment block above
-#    (cache read, TTL logic, field parsing, token generation, gh refresh subshell).
+#    (cache read, TTL logic, field parsing, token generation).
 if [[ -z "$pr_segment" && -n "$pr_dir_prev" && -n "$pr_branch_prev" ]]; then
     prev_cache_key=$(printf '%s:%s:%s' "${session_id:-}" "$pr_dir_prev" "$pr_branch_prev" | { shasum 2>/dev/null || sha1sum; } | cut -d' ' -f1)
     if [[ -n "$prev_cache_key" ]]; then
@@ -887,71 +871,7 @@ if [[ -z "$pr_segment" && -n "$pr_dir_prev" && -n "$pr_branch_prev" ]]; then
             fi
         fi
         if [[ "$prev_cache_refresh_needed" == true && "${STATUSLINE_NO_REFRESH:-}" != "1" ]]; then
-            (
-                mkdir -p "$STATE_DIR/pr-cache"
-                if command -v gh >/dev/null 2>&1; then
-                    _pr_origin_url=$(git -C "$pr_dir_prev" remote get-url origin 2>/dev/null || true)
-                    _pr_gh_host=""
-                    case "$_pr_origin_url" in
-                        http://*|https://*)
-                            _pr_gh_host=$(printf '%s' "$_pr_origin_url" | sed -E 's#^https?://([^/@]+@)?([^/]+)/.*#\2#')
-                            ;;
-                        ssh://*@*|*@*:*)
-                            _pr_gh_host=$(printf '%s' "$_pr_origin_url" | sed -E 's#^(ssh://)?[^@]+@([^/:]+)[:/].*#\2#')
-                            ;;
-                    esac
-                    _pr_gh_host="${_pr_gh_host:-${GH_HOST:-github.com}}"
-                    line=$(cd "$pr_dir_prev" && GH_HOST="$_pr_gh_host" gh pr view --json number,url,isDraft,state,reviewDecision,statusCheckRollup \
-                        --jq '[(.number|tostring),.url,(.isDraft|tostring),.state,(.reviewDecision//""),
-                              ( [.statusCheckRollup[]? | (.conclusion // .state // "")] as $c
-                                | if   ($c | any(. == "FAILURE" or . == "ERROR" or . == "CANCELLED" or . == "TIMED_OUT" or . == "ACTION_REQUIRED")) then "FAILURE"
-                                  elif ($c | any(. == "PENDING" or . == "QUEUED" or . == "IN_PROGRESS" or . == "EXPECTED" or . == "")) then "PENDING"
-                                  elif ($c | length) == 0 then ""
-                                  else "SUCCESS" end )
-                              ] | @tsv' 2>/dev/null | tr '\t' '\037' || echo "none")
-                    [[ -z "$line" ]] && line="none"
-                    # headRefName fallback - mirror of the primary block above.
-                    if [[ "$line" == "none" ]]; then
-                        _head_sha=$(git -C "$pr_dir_prev" rev-parse HEAD 2>/dev/null || true)
-                        if [[ "$_head_sha" =~ ^[0-9a-f]{7,40}$ ]]; then
-                            _sha_line=$(cd "$pr_dir_prev" && GH_HOST="$_pr_gh_host" \
-                                gh pr list --state all --search "$_head_sha" \
-                                    --json number,url,isDraft,state,reviewDecision,statusCheckRollup,commits \
-                                    --jq '[ .[] | select(any(.commits[]?; .oid == "'"$_head_sha"'")) ] as $matches
-                                          | [ $matches[] | select(.state == "OPEN") ] as $open
-                                          | if ($open | length) == 1 then $open[0]
-                                            elif ($open | length) > 1 then empty
-                                            elif ($matches | length) == 1 then $matches[0]
-                                            else empty end
-                                          | [(.number|tostring),.url,(.isDraft|tostring),.state,(.reviewDecision//""),
-                                             ( [.statusCheckRollup[]? | (.conclusion // .state // "")] as $c
-                                               | if   ($c | any(. == "FAILURE" or . == "ERROR" or . == "CANCELLED" or . == "TIMED_OUT" or . == "ACTION_REQUIRED")) then "FAILURE"
-                                                 elif ($c | any(. == "PENDING" or . == "QUEUED" or . == "IN_PROGRESS" or . == "EXPECTED" or . == "")) then "PENDING"
-                                                 elif ($c | length) == 0 then ""
-                                                 else "SUCCESS" end )
-                                            ] | @tsv' 2>/dev/null | tr '\t' '\037' || true)
-                            [[ -n "$_sha_line" ]] && line="$_sha_line"
-                        fi
-                    fi
-                    if [[ "$line" == "none" && -r "$prev_cache_file" ]]; then
-                        _prev_state=""
-                        IFS=$'\x1f' read -r _ _ _ _prev_state _ < "$prev_cache_file" 2>/dev/null || true
-                        if [[ "$_prev_state" == "MERGED" || "$_prev_state" == "CLOSED" ]]; then
-                            touch "$prev_cache_file" 2>/dev/null || true
-                            line=""
-                        fi
-                    fi
-                    [[ -n "$line" ]] && printf '%s' "$line" > "$prev_cache_file"
-                else
-                    _gh_absent_state=""
-                    [[ -r "$prev_cache_file" ]] && IFS=$'\x1f' read -r _ _ _ _gh_absent_state _ < "$prev_cache_file" 2>/dev/null || true
-                    if [[ "$_gh_absent_state" != "MERGED" && "$_gh_absent_state" != "CLOSED" ]]; then
-                        printf 'none' > "$prev_cache_file"
-                    else
-                        touch "$prev_cache_file" 2>/dev/null || true
-                    fi
-                fi
-            ) &>/dev/null &
+            _refresh_pr_cache "$pr_dir_prev" "$prev_cache_file" &>/dev/null &
         fi
     fi
 fi
