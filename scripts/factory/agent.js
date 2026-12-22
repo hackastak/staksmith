@@ -3,8 +3,8 @@
  * and MCP servers.
  *
  * The session itself needs the real home folder to sign in. The commands it
- * runs don't: Claude Code's sandbox hides that folder from them, blocks the
- * network, and refuses to run anything unsandboxed.
+ * runs don't: Claude Code's sandbox hides that folder and the shared temp folders
+ * from them, blocks the network, and refuses to run anything unsandboxed.
  */
 
 const fs = require('fs');
@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { SUPERVISOR, assertInPlace, homeEnv, nodeRoot, safeEnv, toolsDir } = require('./sandbox');
+const { SHARED_DIRS, SUPERVISOR, assertInPlace, homeEnv, nodeRoot, safeEnv, toolsDir } = require('./sandbox');
 
 const MINUTE = 60 * 1000;
 const DENIED = [
@@ -45,7 +45,7 @@ function settings({ cwd, home, gitDir }) {
       allowUnsandboxedCommands: false,
       excludedCommands: [],
       filesystem: {
-        denyRead: ['~/'],
+        denyRead: ['~/', ...SHARED_DIRS],
         allowRead: [cwd, home, toolsDir(home), gitDir, nodeRoot()],
         allowWrite: [home],
         denyWrite: [path.join(cwd, '.git'), path.join(cwd, '.claude'), gitDir]
@@ -78,7 +78,11 @@ function runAgent({ role, cwd, home, gitDir, prompt, schema, resume, env = proce
   // The session needs its sign-in token, but its commands must not see it: they could
   // save it in a file for the gate, which has internet access, to send away.
   fs.writeFileSync(envFile, `unset CLAUDE_CODE_OAUTH_TOKEN\n${exports.join('')}export PATH=${shellQuote(bin)}:"$PATH"\n`);
-  const extra = { HOME: os.homedir(), CLAUDE_ENV_FILE: envFile };
+  // Claude Code passes command output through its temp folder, which is in the hidden
+  // /private/tmp by default. Without this, even `cat file` fails.
+  const sessionTmp = path.join(bin, 'session');
+  fs.mkdirSync(sessionTmp, { recursive: true });
+  const extra = { HOME: os.homedir(), CLAUDE_ENV_FILE: envFile, CLAUDE_CODE_TMPDIR: sessionTmp };
   for (const name of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR']) if (env[name]) extra[name] = env[name];
 
   const result = spawnSync(process.execPath, [SUPERVISOR, findExecutable(env.FACTORY_CLAUDE_BIN || 'claude', env), ...args], {

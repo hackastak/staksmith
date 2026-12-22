@@ -97,15 +97,17 @@ function protectedChanges(files, repo) {
 }
 
 /** Run commands in order, stopping at the first failure. */
-function runCommands(commands, repo, options) {
+function runCommands(commands, repo, { timeoutMs = GATE_TIMEOUT_MS, ...options }) {
   const results = [];
   for (const command of commands) {
     const started = Date.now();
     const localhost = repo.gateWithLocalhost.includes(command);
-    const run = runSandboxed(command, { ...options, localhost, timeoutMs: GATE_TIMEOUT_MS });
+    const run = runSandboxed(command, { ...options, localhost, timeoutMs });
     const output = `${run.stdout || ''}${run.stderr || ''}${run.error ? `\n${run.error.message}` : ''}`;
-    results.push({ command: command.join(' '), ok: run.status === 0, seconds: Math.round((Date.now() - started) / 1000), output });
-    if (run.status !== 0) break;
+    // A timeout can come with status 0, when the command ended but something it started kept the output open.
+    const ok = run.status === 0 && !run.error;
+    results.push({ command: command.join(' '), ok, seconds: Math.round((Date.now() - started) / 1000), output });
+    if (!ok) break;
   }
   return results;
 }
@@ -318,4 +320,4 @@ function cleanJob(repo, job, paths, jobDir) {
   return true;
 }
 
-module.exports = { cleanJob, matchesGlob, protectedChanges, runJob };
+module.exports = { cleanJob, matchesGlob, protectedChanges, runCommands, runJob };

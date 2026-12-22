@@ -148,12 +148,15 @@ const SECRETS = {
 
 test('starts the agent without credentials, MCP servers or an unsandboxed shell', () => {
   const [build, review] = dryRun({ turns: [buildTurn(), APPROVE], secrets: SECRETS }).calls();
-  for (const call of [build, review]) assert.ok(!JSON.stringify(call.env).includes('s3cret'), Object.keys(call.env).join());
+  for (const call of [build, review]) {
+    assert.ok(!JSON.stringify(call.env).includes('s3cret'), Object.keys(call.env).join());
+    assert.match(call.env.CLAUDE_CODE_TMPDIR, /\/home-agent-tools\/session$/, 'its temp folder is not one the sandbox hides');
+  }
   for (const flag of ['--strict-mcp-config', 'Bash(git commit *)', 'Bash(gh *)']) assert.ok(build.args.includes(flag), flag);
   const { sandbox } = JSON.parse(build.args[build.args.indexOf('--settings') + 1]);
   assert.ok(sandbox.enabled && sandbox.failIfUnavailable && !sandbox.allowUnsandboxedCommands);
   for (const { args } of [build, review]) assert.strictEqual(JSON.parse(args[args.indexOf('--settings') + 1]).disableAllHooks, true);
-  assert.deepStrictEqual(sandbox.filesystem.denyRead, ['~/']);
+  assert.deepStrictEqual(sandbox.filesystem.denyRead, ['~/', '/private/tmp', '/private/var/folders', '/Volumes']);
   assert.deepStrictEqual(sandbox.network.allowedDomains, []);
   assert.strictEqual(review.args[review.args.indexOf('--tools') + 1], 'Read,Grep,Glob');
   assert.ok(!review.args.includes('--resume'), 'review starts fresh');
@@ -233,6 +236,14 @@ test('gives mktemp a private folder', () => {
   assert.strictEqual(dryRun({ turns: [buildTurn(), APPROVE], gate }).job.status, 'dry-run-passed');
 });
 
+test('gives zsh here-documents a private folder', () => {
+  const { runSandboxed } = require('../../scripts/factory/sandbox');
+  const [cwd, home] = ['zsh-cwd', 'zsh-home'].map(name => path.join(root, name));
+  fs.mkdirSync(cwd);
+  const run = runSandboxed(['/bin/zsh', '-fc', 'cat <<X\nhello\nX'], { cwd, home, timeoutMs: 20000 });
+  assert.strictEqual(run.stdout, 'hello\n', run.stderr);
+});
+
 test('checks a clean copy, so an ignored file cannot make them pass', () => {
   // A .gitignore holding `*` hides itself too, so the diff can't show it.
   const hidden = buildTurn({ 'hello.txt': 'hello\n', 'gen/.gitignore': '*\n', 'gen/needed.txt': 'x' });
@@ -280,6 +291,18 @@ test('stops background processes a check leaves behind, and gives each check its
   const lines = logs.flatMap(name => run.read(name).split('\n').filter(line => line.startsWith('/')));
   assert.strictEqual(lines.length, 6);
   assert.strictEqual(new Set(lines).size, 6, lines.join());
+});
+
+test('fails a check that times out, even when its command exited cleanly', () => {
+  const { runCommands } = require('../../scripts/factory/pipeline');
+  const [cwd, home] = ['hang-cwd', 'hang-home'].map(name => path.join(root, name));
+  fs.mkdirSync(cwd);
+  // The child leaves the process group, so it isn't killed and holds the output open.
+  const hang = ['node', '-e', 'require("child_process").spawn("sleep", ["6"], { detached: true, stdio: "inherit" }).unref()'];
+  const results = runCommands([hang, ['true']], { gateWithLocalhost: [] }, { cwd, home, timeoutMs: 2000 });
+  assert.strictEqual(results.length, 1, 'later checks do not run');
+  assert.strictEqual(results[0].ok, false);
+  assert.match(results[0].output, /ETIMEDOUT/);
 });
 
 test('installs tools fresh for each check instead of using the agent\'s copy', () => {

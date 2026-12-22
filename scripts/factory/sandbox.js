@@ -25,6 +25,9 @@ const SERVICES = [
   'com.apple.logd', 'com.apple.system.logger', 'com.apple.system.notification_center', 'com.apple.diagnosticd', 'com.apple.FSEvents'
 ];
 
+/** Folders outside the home that hold other programs' files. */
+const SHARED_DIRS = ['/private/tmp', '/private/var/folders', '/Volumes'];
+
 const isWithin = (parent, child) => child === parent || child.startsWith(`${parent}${path.sep}`);
 
 /** The installation this Node runs from, which is often inside the home folder. */
@@ -88,13 +91,14 @@ function homeEnv(home) {
   const [bin, tmp] = [toolsDir(home), path.join(home, 'tmp')];
   for (const dir of [bin, tmp]) fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(bin, 'mktemp'), MKTEMP, { mode: 0o755 });
-  return { HOME: home, TMPDIR: tmp, bin };
+  // zsh ignores TMPDIR for here-documents and uses this instead.
+  return { HOME: home, TMPDIR: tmp, TMPPREFIX: path.join(tmp, 'zsh'), bin };
 }
 
 function profile({ writable, readable, localhost }) {
   const subpaths = list => list.map(p => `(subpath ${JSON.stringify(p)})`).join(' ');
   const names = SERVICES.map(name => `(global-name ${JSON.stringify(name)})`).join(' ');
-  const hidden = subpaths([fs.realpathSync(os.homedir()), '/private/tmp', '/private/var/folders', '/Volumes']);
+  const hidden = subpaths([fs.realpathSync(os.homedir()), ...SHARED_DIRS]);
   // The last matching rule wins.
   return `(version 1)
 (allow default)
@@ -145,4 +149,4 @@ function runSandboxed([command, ...args], { cwd, home, readable = [], localhost 
   });
 }
 
-module.exports = { SUPERVISOR, assertAvailable, assertInPlace, homeEnv, isInPlace, nodeRoot, runSandboxed, safeEnv, toolsDir };
+module.exports = { SHARED_DIRS, SUPERVISOR, assertAvailable, assertInPlace, homeEnv, isInPlace, nodeRoot, runSandboxed, safeEnv, toolsDir };
