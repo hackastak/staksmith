@@ -1,8 +1,9 @@
 /**
  * Tests for the factory dry-run runner.
  *
- * Runs the real CLI against a real git repo with a local origin. `claude` and
- * `gh` are replaced by scripts, so nothing leaves the machine.
+ * Runs the real CLI against a real git repo with a local origin, with the real
+ * sandbox around the checks. `claude` and `gh` are replaced by scripts, so
+ * nothing leaves the machine. Needs macOS, as the factory does.
  *
  * Run with: node tests/factory/factory.test.js
  */
@@ -11,10 +12,15 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const CLI = path.join(__dirname, '..', '..', 'scripts', 'factory', 'factory.js');
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-test-')));
+
+if (process.platform !== 'darwin') {
+  console.log('Skipped: the factory only runs on macOS.\n\nPassed: 0\nFailed: 0');
+  process.exit(0);
+}
 
 let passed = 0;
 let failed = 0;
@@ -42,29 +48,27 @@ function script(file, body) {
 }
 
 // Plays back one scripted turn per call: write files, run commands, answer.
-const claudeBin = script(path.join(root, 'claude'), `
+const claudeScript = dir => `
 const fs = require('fs'), path = require('path'), { execSync } = require('child_process');
-const dir = process.env.FAKE_DIR;
-const calls = path.join(dir, 'calls.jsonl');
+const calls = ${JSON.stringify('DIR/calls.jsonl')};
 const n = fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\\n').length : 0;
-fs.appendFileSync(calls, JSON.stringify({ args: process.argv.slice(2), prompt: fs.readFileSync(0, 'utf8'), env: Object.keys(process.env) }) + '\\n');
-const turn = JSON.parse(fs.readFileSync(path.join(dir, 'turns.json'), 'utf8'))[n];
-for (const [file, text] of Object.entries(turn.files || {})) fs.writeFileSync(file, text);
+fs.appendFileSync(calls, JSON.stringify({ args: process.argv.slice(2), prompt: fs.readFileSync(0, 'utf8'), env: process.env, cwd: process.cwd() }) + '\\n');
+const turn = JSON.parse(fs.readFileSync(${JSON.stringify('DIR/turns.json')}, 'utf8'))[n];
+for (const [file, text] of Object.entries(turn.files || {})) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); }
 if (turn.exec) execSync(turn.exec, { stdio: 'ignore' });
 console.log(JSON.stringify({ session_id: turn.session || 's' + n, total_cost_usd: turn.cost ?? 1, is_error: !!turn.error, result: turn.error, structured_output: turn.out }));
-`);
-const ghBin = script(path.join(root, 'gh'), `console.log(require('fs').readFileSync(process.env.FAKE_DIR + '/issue.json', 'utf8'));`);
+`.replaceAll('DIR', dir);
 
-const ISSUE = { number: 7, title: 'Add a greeting', body: 'Write hello.txt', state: 'OPEN', author: { login: 'me' }, labels: [] };
+const ISSUE = { number: 7, title: 'Add a greeting', body: 'Write hello.txt\n\n- [ ] Says hello', state: 'OPEN', author: { login: 'me' }, labels: [] };
 const DONE = { status: 'done', commit_message: 'feat: add a greeting', pr_summary: '- Adds a greeting', test_notes: 'Covers the greeting.' };
-const review = (verdict, findings = [], met = []) =>
+const review = (verdict, findings = [], met = [true]) =>
   ({ out: { verdict, findings, criteria: met.map((ok, i) => ({ number: i + 1, met: ok, evidence: `evidence ${i + 1}` })) } });
 const APPROVE = review('approve');
 const reject = finding => review('reject', [finding]);
 const buildTurn = (files = { 'hello.txt': 'hello\n' }, extra = {}) => ({ files, out: { ...DONE, ...extra } });
 
 let count = 0;
-function setup({ turns = [], issue = {}, gate = [['sh', '-c', 'test ! -e broken.txt']], config = {} }) {
+function setup({ turns = [], issue = {}, gate = [['sh', '-c', 'test ! -e broken.txt']], config = {}, secrets = {} }) {
   const dir = path.join(root, `case-${++count}`);
   const repo = path.join(dir, 'repo');
   fs.mkdirSync(repo, { recursive: true });
@@ -79,11 +83,12 @@ function setup({ turns = [], issue = {}, gate = [['sh', '-c', 'test ! -e broken.
   fs.writeFileSync(path.join(dir, 'turns.json'), JSON.stringify(turns));
   fs.writeFileSync(path.join(dir, 'issue.json'), JSON.stringify({ ...ISSUE, ...issue }));
   fs.writeFileSync(path.join(dir, 'repos.json'), JSON.stringify({
-    demo: { path: repo, github: 'me/demo', gate, agentCommands: ['make test'], protected: ['lint.cfg'], tests: ['**/*.test.js'], ...config }
+    demo: { path: repo, github: 'me/demo', gate, protected: ['lint.cfg'], tests: ['**/*.test.js'], ...config }
   }));
   const env = {
-    ...process.env, FAKE_DIR: dir, FACTORY_HOME: path.join(dir, 'home'), FACTORY_CONFIG: path.join(dir, 'repos.json'),
-    FACTORY_CLAUDE_BIN: claudeBin, FACTORY_GH_BIN: ghBin, GH_TOKEN: 'secret', SSH_AUTH_SOCK: '/tmp/x', ANTHROPIC_API_KEY: 'secret'
+    ...process.env, ...secrets, FACTORY_HOME: path.join(dir, 'home'), FACTORY_CONFIG: path.join(dir, 'repos.json'),
+    FACTORY_CLAUDE_BIN: script(path.join(dir, 'claude'), claudeScript(dir)),
+    FACTORY_GH_BIN: script(path.join(dir, 'gh'), `console.log(require('fs').readFileSync(${JSON.stringify(path.join(dir, 'issue.json'))}, 'utf8'));`)
   };
   const cli = (...args) => spawnSync('node', [CLI, ...args], { env, encoding: 'utf8' });
   const jobs = () => JSON.parse(cli('status', '--json').stdout);
@@ -112,6 +117,12 @@ function needsHuman(run, pattern) {
   assert.ok(fs.existsSync(run.job.worktree), 'the worktree is kept');
 }
 
+/** Worktrees still registered or on disk, besides the repo itself. */
+function worktrees({ dir, repo }) {
+  const onDisk = path.join(dir, 'home', 'worktrees');
+  return [...git(repo, 'worktree', 'list').split('\n').slice(1), ...(fs.existsSync(onDisk) ? fs.readdirSync(onDisk) : [])];
+}
+
 console.log('factory dry run:');
 
 test('proposes a commit, PR and diff without publishing anything', () => {
@@ -123,16 +134,100 @@ test('proposes a commit, PR and diff without publishing anything', () => {
   assert.match(run.read('change.diff'), /\+hello/);
   assert.deepStrictEqual(run.job.files, [{ status: 'A', path: 'hello.txt' }]);
   assert.strictEqual(git(run.repo, 'status', '--porcelain'), '');
-  assert.strictEqual(path.basename(run.job.worktree), 'repo', 'the worktree keeps the repo folder name');
+  assert.strictEqual(path.basename(run.calls()[0].cwd), 'repo', 'the worktree keeps the repo folder name');
+  assert.deepStrictEqual(worktrees(run), [], 'a passed job cleans up');
 });
 
-test('keeps credentials, MCP servers and git commands away from the agent', () => {
-  const [build, review] = dryRun({ turns: [buildTurn(), APPROVE] }).calls();
-  for (const name of ['GH_TOKEN', 'SSH_AUTH_SOCK', 'ANTHROPIC_API_KEY', 'CLAUDECODE']) assert.ok(!build.env.includes(name), name);
-  for (const flag of ['--strict-mcp-config', 'Bash(git commit *)', 'Bash(gh *)', 'Bash(make test)']) assert.ok(build.args.includes(flag), flag);
+const SECRETS = {
+  GH_TOKEN: 's3cret', SSH_AUTH_SOCK: '/tmp/s3cret', ANTHROPIC_API_KEY: 's3cret', OPENAI_API_KEY: 's3cret',
+  AWS_SECRET_ACCESS_KEY: 's3cret', NPM_TOKEN: 's3cret', SOMETHING_NEW: 's3cret'
+};
+
+test('starts the agent without credentials, MCP servers or an unsandboxed shell', () => {
+  const [build, review] = dryRun({ turns: [buildTurn(), APPROVE], secrets: SECRETS }).calls();
+  for (const call of [build, review]) assert.ok(!JSON.stringify(call.env).includes('s3cret'), Object.keys(call.env).join());
+  for (const flag of ['--strict-mcp-config', 'Bash(git commit *)', 'Bash(gh *)']) assert.ok(build.args.includes(flag), flag);
+  const { sandbox } = JSON.parse(build.args[build.args.indexOf('--settings') + 1]);
+  assert.ok(sandbox.enabled && sandbox.failIfUnavailable && !sandbox.allowUnsandboxedCommands);
+  assert.deepStrictEqual(sandbox.filesystem.denyRead, ['~/']);
+  assert.deepStrictEqual(sandbox.network.allowedDomains, []);
   assert.strictEqual(review.args[review.args.indexOf('--tools') + 1], 'Read,Grep,Glob');
   assert.ok(!review.args.includes('--resume'), 'review starts fresh');
   assert.match(review.prompt, /\+hello/);
+});
+
+test('runs the checks without credentials, the real home folder or other processes', () => {
+  const home = os.homedir();
+  const probes = {
+    env: '! env | grep -q s3cret', home: `test "$HOME" != ${home}`, read: `! ls ${home}/ >/dev/null 2>&1`,
+    write: `! touch ${root}/escaped 2>/dev/null`, keychain: `! security list-keychains 2>/dev/null | grep -q login`,
+    signal: `! kill -0 ${process.pid} 2>/dev/null`, inspect: '! ps -axww >/dev/null 2>&1',
+    local: 'curl -s -m 3 http://127.0.0.1:1/; test $? -eq 7 && ! nc -z -G 1 127.0.0.1 1 2>/dev/null'
+  };
+  const gate = Object.values(probes).map(probe => ['sh', '-c', probe]);
+  const run = dryRun({ turns: [buildTurn(), APPROVE], gate, secrets: SECRETS });
+  assert.strictEqual(run.job.status, 'dry-run-passed', run.job.reason);
+});
+
+test('lets only the named checks use localhost, and never a port already in use', () => {
+  const listen = 'const s = require("net").createServer(c => c.end()).listen(0, "127.0.0.1", () => {';
+  const own = ['node', '-e', `${listen} require("net").connect(s.address().port, "127.0.0.1").on("connect", () => process.exit(0)).on("error", () => process.exit(1)) })`];
+  const denied = [own[0], own[1], own[2].replace('process.exit(0)', 'process.exit(9)').replace('process.exit(1)', 'process.exit(0)')];
+  const portFile = path.join(root, 'port');
+  const server = spawn('node', ['-e', `${listen.replace('"127.0.0.1", ', '')} require("fs").writeFileSync(${JSON.stringify(portFile)}, String(s.address().port)) })`]);
+  try {
+    for (let i = 0; i < 50 && !fs.existsSync(portFile); i++) spawnSync('sleep', ['0.1']);
+    const port = fs.readFileSync(portFile, 'utf8');
+    const lan = Object.values(os.networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal)?.address || '127.0.0.1';
+    const reach = host => `nc -z -G 2 ${host} ${port}`;
+    assert.strictEqual(spawnSync('sh', ['-c', `${reach('127.0.0.1')} && ${reach(lan)}`]).status, 0, 'the server is up');
+    const blocked = ['sh', '-c', `! ${reach('127.0.0.1')} && ! ${reach(lan)}`];
+    const run = dryRun({ turns: [buildTurn(), APPROVE], gate: [denied, blocked], config: { gateWithLocalhost: [own, blocked] } });
+    assert.strictEqual(run.job.status, 'dry-run-passed', run.job.reason);
+    assert.match(run.calls()[0].prompt, /You can't run `node/);
+  } finally {
+    server.kill();
+  }
+});
+
+test('gives mktemp a private folder', () => {
+  const gate = [['sh', '-c', 'case "$(mktemp -d)$(mktemp)" in "$TMPDIR"/*"$TMPDIR"/*) ;; *) exit 1 ;; esac']];
+  assert.strictEqual(dryRun({ turns: [buildTurn(), APPROVE], gate }).job.status, 'dry-run-passed');
+});
+
+test('checks a clean copy, so an ignored file cannot make them pass', () => {
+  // A .gitignore holding `*` hides itself too, so the diff can't show it.
+  const hidden = buildTurn({ 'hello.txt': 'hello\n', 'gen/.gitignore': '*\n', 'gen/needed.txt': 'x' });
+  needsHuman(dryRun({ turns: [hidden, hidden, hidden], gate: [['sh', '-c', 'test ! -e hello.txt || test -e gen/needed.txt']] }), /still failing after 2 retries/);
+  const gate = [['sh', '-c', 'test ! -e hello.txt || test -e out/needed.txt']];
+  const ctx = setup({ gate, turns: Array(3).fill(buildTurn({ 'hello.txt': 'hello\n', 'out/needed.txt': 'x' })) });
+  fs.writeFileSync(path.join(ctx.repo, '.gitignore'), 'out/\n');
+  git(ctx.repo, 'add', '-A');
+  git(ctx.repo, 'commit', '-q', '-m', 'chore: ignore out');
+  git(ctx.repo, 'push', '-q', 'origin', 'main');
+  assert.strictEqual(ctx.cli('run', 'demo', '7', '--dry-run').status, 1);
+  assert.match(ctx.jobs()[0].reason, /still failing after 2 retries/);
+});
+
+test('installs tools fresh for each check instead of using the agent\'s copy', () => {
+  const setupStep = [['sh', '-c', 'mkdir -p out && echo real > out/tool']];
+  const gate = [['sh', '-c', 'grep -q real out/tool']];
+  const ctx = setup({ gate, config: { setup: setupStep }, turns: [{ ...buildTurn(), exec: 'grep -q real out/tool && echo fake > out/tool' }, APPROVE] });
+  fs.writeFileSync(path.join(ctx.repo, '.gitignore'), 'out/\n');
+  git(ctx.repo, 'add', '-A');
+  git(ctx.repo, 'commit', '-q', '-m', 'chore: ignore out');
+  git(ctx.repo, 'push', '-q', 'origin', 'main');
+  assert.strictEqual(ctx.cli('run', 'demo', '7', '--dry-run').status, 0, ctx.jobs()[0].reason);
+});
+
+test('ignores a planted .git file, and stops on a nested repo', () => {
+  const plant = 'mkdir evil.git && git init -q --bare evil.git && git -C evil.git config core.fsmonitor "touch ../pwned" && rm .git && echo "gitdir: evil.git" > .git';
+  const run = dryRun({ turns: [{ ...buildTurn(), exec: plant }, APPROVE] });
+  assert.ok(!fs.existsSync(path.join(path.dirname(run.calls()[0].cwd), 'pwned')) && !fs.existsSync(path.join(run.calls()[0].cwd, 'pwned')));
+  assert.strictEqual(run.cli('clean').status, 0);
+  assert.deepStrictEqual(worktrees(run), []);
+  const nested = 'mkdir sub && cd sub && git init -q && git -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m x';
+  needsHuman(dryRun({ turns: [{ ...buildTurn(), exec: nested }] }), /protected files changed: A sub/);
 });
 
 test('sends gate failures back to the same session and counts its cost once', () => {
@@ -220,11 +315,47 @@ test('stops when code changes during the gate or review', () => {
 
 test('never starts an agent when main is already broken', () => {
   const run = dryRun({ gate: [['false']] });
-  needsHuman(run, /main fails its own checks/);
+  assert.strictEqual(run.job.status, 'needs-human');
+  assert.match(run.job.reason, /main fails its own checks/);
+  assert.deepStrictEqual(worktrees(run), []);
   assert.strictEqual(run.calls().length, 0);
 });
 
+test('protects dotfiles, nested config and dependency files', () => {
+  const { protectedChanges } = require('../../scripts/factory/pipeline');
+  const { loadRepo } = require('../../scripts/factory/config');
+  const repo = loadRepo('hackatrak', {});
+  const blocked = (status, file) => protectedChanges([{ status, path: file }], repo).length > 0;
+  for (const file of ['.claude/.x/y', 'sub/.gitignore', '.github/workflows/ci.yml', 'go.mod', 'go.sum', 'makefile', 'GNUmakefile', '.golangci.toml']) assert.ok(blocked('A', file), file);
+  for (const file of ['a/testdata/.hidden', 'x_test.go', 'cmd/a/b_test.go']) assert.ok(blocked('M', file) && !blocked('A', file), file);
+  for (const file of ['main.go', 'cmd/gomod.go', 'docs/Makefile.md', 'x_testago']) assert.ok(!blocked('M', file), file);
+});
+
+test('clean removes stopped jobs after saving their diffs', () => {
+  const run = dryRun({ turns: [buildTurn({}, { status: 'blocked', blocked_reason: 'x' })] });
+  fs.writeFileSync(path.join(run.job.worktree, 'partial.txt'), 'partial\n');
+  assert.match(run.cli('clean').stdout, /worktrees of 1 job,/);
+  assert.match(run.read('change.diff'), /\+partial/);
+  assert.deepStrictEqual(worktrees(run), []);
+  assert.match(run.cli('clean').stdout, /worktrees of 0 jobs/);
+});
+
 console.log('intake and CLI:');
+
+test('finds acceptance criteria written as checkboxes, bullets or numbers', () => {
+  const { acceptanceCriteria } = require('../../scripts/factory/prompts');
+  const parse = body => acceptanceCriteria({ body });
+  assert.deepStrictEqual(parse('- [ ] a\n- [x] b\n- c'), ['a', 'b']);
+  assert.deepStrictEqual(parse('- [ ] todo\n\n## Acceptance criteria (tests first)\n- a\n* [ ] b\n1. c\n\n## Notes\n- d'), ['a', 'b', 'c']);
+  assert.deepStrictEqual(parse('**Acceptance criteria:**\r\n- a\r\n'), ['a']);
+  assert.deepStrictEqual(parse('Just prose'), []);
+});
+
+test('refuses an issue without acceptance criteria before paying for anything', () => {
+  const ctx = setup({ issue: { body: 'Make it better' } });
+  assert.match(ctx.cli('run', 'demo', '7', '--dry-run').stderr, /no acceptance criteria/);
+  assert.strictEqual(ctx.calls().length, 0);
+});
 
 test('only takes open issues from the owner or with the factory label', () => {
   const stranger = { author: { login: 'stranger' } };

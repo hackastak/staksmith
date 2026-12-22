@@ -4,6 +4,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 function writeJson(file, value) {
   const tmp = `${file}.${process.pid}.tmp`;
@@ -67,4 +68,11 @@ function listJobs(stateDir) {
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
-module.exports = { acquireLock, createJob, listJobs };
+/** Delete a job's files. Go marks its module cache read-only, so undo that first. */
+function removeTree(dir) {
+  if (!fs.existsSync(dir)) return;
+  spawnSync('/bin/chmod', ['-R', 'u+w', dir]);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+module.exports = { acquireLock, createJob, listJobs, removeTree, writeJson };

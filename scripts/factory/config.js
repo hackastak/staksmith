@@ -30,7 +30,7 @@ function loadRepo(name, env = process.env) {
     if (typeof repo[field] !== 'string' || !repo[field]) throw new Error(`${key}: "${field}" is required`);
   }
   if (!Array.isArray(repo.gate) || repo.gate.length === 0) throw new Error(`${key}: "gate" needs at least one command`);
-  return { setup: [], agentCommands: [], protected: [], tests: [], extraTypes: [], ...repo, name: key, path: expandHome(repo.path) };
+  return { setup: [], gateWithLocalhost: [], protected: [], tests: [], extraTypes: [], ...repo, name: key, path: expandHome(repo.path) };
 }
 
 module.exports = { loadRepo, paths };

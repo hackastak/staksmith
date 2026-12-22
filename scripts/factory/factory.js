@@ -5,18 +5,22 @@
  * Usage:
  *   node scripts/factory/factory.js run <repo> <issue> --dry-run
  *   node scripts/factory/factory.js status [--json]
+ *   node scripts/factory/factory.js clean
  *
  * Only dry runs exist so far: the job stops with a proposed commit message, PR
- * text and diff. It never commits, pushes or writes to GitHub.
+ * text and diff. It never commits, pushes or writes to GitHub. `clean` removes the
+ * worktrees of jobs that stopped, after saving their diffs.
  *
  * Exit codes: 0 passed, 1 needs a human or failed, 2 usage error.
  */
 
+const path = require('path');
+
 const { loadRepo, paths } = require('./config');
-const { runJob } = require('./pipeline');
+const { cleanJob, runJob } = require('./pipeline');
 const { acquireLock, listJobs } = require('./store');
 
-const USAGE = 'usage: factory run <repo> <issue> --dry-run | factory status [--json]';
+const USAGE = 'usage: factory run <repo> <issue> --dry-run | factory status [--json] | factory clean';
 const money = value => `$${value.toFixed(2)}`;
 
 function run(args) {
@@ -32,7 +36,7 @@ function run(args) {
     console.log(`\n${job.status}: ${job.repo} #${job.issue} ${job.title}`);
     if (job.reason) console.log(`reason:   ${job.reason}`);
     console.log(`cost:     ${money(job.costUsd)} (estimate), retries: gate ${job.retries.gate}, review ${job.retries.review}`);
-    if (job.worktree) console.log(`worktree: ${job.worktree}`);
+    if (job.worktree && job.status !== 'dry-run-passed') console.log(`worktree: ${job.worktree}`);
     console.log(`job:      ${dir}`);
     return job.status === 'dry-run-passed' ? 0 : 1;
   } finally {
@@ -48,11 +52,24 @@ function status(args) {
   return 0;
 }
 
+function clean() {
+  const release = acquireLock(paths().state);
+  try {
+    const jobs = listJobs(paths().state).filter(job => job.status !== 'running');
+    const removed = jobs.filter(job => cleanJob(loadRepo(job.repo), job, paths(), path.join(paths().state, 'jobs', job.id)));
+    console.log(`removed the worktrees of ${removed.length} job${removed.length === 1 ? '' : 's'}, their diffs are in ${path.join(paths().state, 'jobs')}`);
+    return 0;
+  } finally {
+    release();
+  }
+}
+
 function main() {
   const [command, ...args] = process.argv.slice(2);
   try {
     if (command === 'run') process.exitCode = run(args);
     else if (command === 'status') process.exitCode = status(args);
+    else if (command === 'clean' && args.length === 0) process.exitCode = clean();
     else {
       console.error(USAGE);
       process.exitCode = 2;

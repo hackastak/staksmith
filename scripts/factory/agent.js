@@ -1,12 +1,18 @@
 /**
- * Run one headless Claude session, cut off from the user's credentials,
- * settings, plugins and MCP servers.
+ * Run one headless Claude session, cut off from the user's settings, plugins
+ * and MCP servers.
+ *
+ * The session itself needs the real home folder to sign in. The commands it
+ * runs don't: Claude Code's sandbox hides that folder from them, blocks the
+ * network, and refuses to run anything unsandboxed.
  */
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+
+const { homeEnv, nodeRoot, safeEnv } = require('./sandbox');
 
 const MINUTE = 60 * 1000;
 const DENIED = [
@@ -19,38 +25,59 @@ const ROLES = {
   review: { tools: 'Read,Grep,Glob', mode: 'dontAsk', budgetUsd: 2, timeoutMs: 15 * MINUTE }
 };
 
-/**
- * Drop GitHub, SSH and API-key access. Session variables from a parent Claude
- * go too, but a subscription token has to stay or the agent can't sign in.
- */
-function agentEnv(env, emptyDir) {
-  const kept = Object.entries(env).filter(([key]) =>
-    key === 'CLAUDE_CODE_OAUTH_TOKEN' || key === 'CLAUDE_CONFIG_DIR' || !/^(CLAUDE|ANTHROPIC_|GH_|GITHUB_|SSH_)/.test(key));
-  return { ...Object.fromEntries(kept), GH_CONFIG_DIR: emptyDir, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'false' };
+function findExecutable(name, env) {
+  if (name.includes(path.sep)) return name;
+  const found = (env.PATH || '').split(path.delimiter).map(dir => path.join(dir, name)).find(file => fs.existsSync(file));
+  if (!found) throw new Error(`cannot find "${name}" on PATH`);
+  return found;
 }
 
-function runAgent({ role, cwd, prompt, schema, allow = [], resume, env = process.env }) {
+function settings({ cwd, home, gitDir }) {
+  return {
+    attribution: { commit: '', pr: '', sessionUrl: false },
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      autoAllowBashIfSandboxed: true,
+      allowUnsandboxedCommands: false,
+      excludedCommands: [],
+      filesystem: {
+        denyRead: ['~/'],
+        allowRead: [cwd, home, gitDir, nodeRoot()],
+        allowWrite: [home],
+        denyWrite: [path.join(cwd, '.git'), gitDir]
+      },
+      network: { allowedDomains: [], strictAllowlist: true, allowLocalBinding: false }
+    }
+  };
+}
+
+const shellQuote = value => `'${value.replace(/'/g, `'\\''`)}'`;
+
+/** `home` is the throwaway home for the session's commands, `gitDir` the repo's shared git directory. */
+function runAgent({ role, cwd, home, gitDir, prompt, schema, resume, env = process.env }) {
   const { tools, mode, budgetUsd, timeoutMs } = ROLES[role];
   const args = [
     '-p', '--output-format', 'json', '--model', env.FACTORY_MODEL || 'opus',
     '--setting-sources', 'project', '--strict-mcp-config', '--tools', tools,
     '--permission-mode', mode, '--permission-prompts', 'none',
-    '--settings', JSON.stringify({ attribution: { commit: '', pr: '', sessionUrl: false } }),
+    '--settings', JSON.stringify(settings({ cwd, home, gitDir })),
     '--max-budget-usd', String(budgetUsd), '--json-schema', JSON.stringify(schema),
     '--disallowedTools', ...DENIED
   ];
-  if (allow.length > 0) args.push('--allowedTools', ...allow.map(command => `Bash(${command})`));
   if (resume) args.push('--resume', resume);
 
-  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-gh-'));
-  let result;
-  try {
-    result = spawnSync(env.FACTORY_CLAUDE_BIN || 'claude', args, {
-      cwd, input: prompt, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env: agentEnv(env, emptyDir)
-    });
-  } finally {
-    fs.rmSync(emptyDir, { recursive: true, force: true });
-  }
+  // Claude Code sources this before each command, so builds use the throwaway home.
+  const envFile = path.join(home, 'env.sh');
+  const { bin, ...vars } = homeEnv(home);
+  const exports = Object.entries(vars).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`);
+  fs.writeFileSync(envFile, `${exports.join('')}export PATH=${shellQuote(bin)}:"$PATH"\n`);
+  const extra = { HOME: os.homedir(), CLAUDE_ENV_FILE: envFile };
+  for (const name of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR']) if (env[name]) extra[name] = env[name];
+
+  const result = spawnSync(findExecutable(env.FACTORY_CLAUDE_BIN || 'claude', env), args, {
+    cwd, input: prompt, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env: safeEnv(env, extra)
+  });
 
   let output = {};
   try {
@@ -70,4 +97,4 @@ function runAgent({ role, cwd, prompt, schema, allow = [], resume, env = process
   };
 }
 
-module.exports = { agentEnv, runAgent };
+module.exports = { runAgent };

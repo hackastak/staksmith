@@ -1,5 +1,9 @@
 /**
- * The git side of a job: an isolated worktree, and snapshots of what changed.
+ * The git side of a job: isolated worktrees, and snapshots of what changed.
+ *
+ * An agent can write anything in its worktree, including the `.git` file that
+ * says where the repo is. Every command here names the git directory itself, so
+ * a planted one, with its own config and hooks, is never used.
  */
 
 const fs = require('fs');
@@ -7,43 +11,80 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-function git(cwd, args, env = {}) {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env } });
-  if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${(result.stderr || result.error?.message || '').trim()}`);
+const SUBMODULE = '160000';
+
+function run(args, env = {}) {
+  const result = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env } });
+  if (result.status !== 0) throw new Error(`git failed: ${(result.stderr || result.error?.message || '').trim()}`);
   return result.stdout;
 }
 
-/** Detached on purpose: a dry run must not leave branches behind. */
-function createWorktree(repoPath, dir) {
-  git(repoPath, ['fetch', '--quiet', 'origin', 'main']);
-  const base = git(repoPath, ['rev-parse', 'origin/main']).trim();
-  fs.mkdirSync(path.dirname(dir), { recursive: true });
-  git(repoPath, ['worktree', 'add', '--quiet', '--detach', dir, base]);
-  return base;
+const git = ({ dir, gitDir }, args, env) => run(['-C', dir, `--git-dir=${gitDir}`, `--work-tree=${dir}`, ...args], env);
+const commonDir = repoPath => path.resolve(repoPath, run(['-C', repoPath, 'rev-parse', '--git-common-dir']).trim());
+
+/** Look a worktree up from the repo's side. Null when it isn't registered. */
+function findWorktree(repoPath, dir) {
+  const root = path.join(commonDir(repoPath), 'worktrees');
+  const names = fs.existsSync(root) ? fs.readdirSync(root) : [];
+  const gitDir = names.map(name => path.join(root, name)).find(candidate => {
+    const pointer = path.join(candidate, 'gitdir');
+    return fs.existsSync(pointer) && path.dirname(fs.readFileSync(pointer, 'utf8').trim()) === dir;
+  });
+  return gitDir ? { dir, gitDir } : null;
 }
 
-/** Hash of everything in the worktree, untracked files included. Leaves the real index alone. */
-function snapshot(dir) {
+function fetchMain(repoPath) {
+  run(['-C', repoPath, 'fetch', '--quiet', 'origin', 'main']);
+  return run(['-C', repoPath, 'rev-parse', 'origin/main']).trim();
+}
+
+/**
+ * Check out `base`, or a snapshot taken on top of it. Always detached: a dry
+ * run must not leave branches behind.
+ */
+function createWorktree(repoPath, dir, base, tree) {
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  const real = path.join(fs.realpathSync(path.dirname(dir)), path.basename(dir));
+  run(['-C', repoPath, 'worktree', 'add', '--quiet', '--detach', real, base]);
+  const workspace = findWorktree(repoPath, real);
+  if (tree) git(workspace, ['read-tree', '--reset', '-u', tree]);
+  return workspace;
+}
+
+/** Done by hand because `git worktree remove` refuses when an agent has touched the `.git` file. */
+function removeWorktree({ dir, gitDir }) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(gitDir, { recursive: true, force: true });
+}
+
+/** Hash of every file git doesn't ignore, untracked ones included. Leaves the real index alone. */
+function snapshot(workspace) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'factory-index-'));
   const env = { GIT_INDEX_FILE: path.join(tmp, 'index') };
   try {
-    git(dir, ['read-tree', 'HEAD'], env);
-    git(dir, ['add', '--all'], env);
-    return git(dir, ['write-tree'], env).trim();
+    git(workspace, ['read-tree', 'HEAD'], env);
+    git(workspace, ['add', '--all'], env);
+    return git(workspace, ['write-tree'], env).trim();
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
-const head = dir => git(dir, ['rev-parse', 'HEAD']).trim();
-const diff = (dir, base, tree) => git(dir, ['diff', '--no-ext-diff', '--no-renames', base, tree]);
+const head = workspace => git(workspace, ['rev-parse', 'HEAD']).trim();
+const diff = (workspace, base, tree) => git(workspace, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', base, tree]);
 
-/** Renames show up as delete plus add, so moving a test counts as removing it. */
-function changedFiles(dir, base, tree) {
-  const parts = git(dir, ['diff', '--no-renames', '--name-status', '-z', base, tree]).split('\0').filter(Boolean);
+/**
+ * Renames show up as delete plus add, so moving a test counts as removing it.
+ * `nested` marks a repo inside the repo, whose files a diff doesn't show.
+ */
+function changedFiles(workspace, base, tree) {
+  const parts = git(workspace, ['diff', '--raw', '--no-renames', '-z', base, tree]).split('\0').filter(Boolean);
   const files = [];
-  for (let i = 0; i < parts.length; i += 2) files.push({ status: parts[i], path: parts[i + 1] });
+  for (let i = 0; i < parts.length; i += 2) {
+    const [, mode, , , status] = parts[i].split(' ');
+    files.push({ status, path: parts[i + 1], ...(mode === SUBMODULE && { nested: true }) });
+  }
   return files;
 }
 
-module.exports = { changedFiles, createWorktree, diff, head, snapshot };
+module.exports = { changedFiles, commonDir, createWorktree, diff, fetchMain, findWorktree, head, removeWorktree, snapshot };
