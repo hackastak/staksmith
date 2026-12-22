@@ -68,10 +68,15 @@ function listJobs(stateDir) {
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
+/** Undo permissions that stop us reading or deleting files. Links are not followed. */
+function unlockTree(dir) {
+  spawnSync('/bin/chmod', ['-R', 'u+rwX', dir]);
+}
+
 /** Delete a job's files. Go marks its module cache read-only, and agents can lock folders too, so undo that first. */
 function removeTree(dir) {
-  spawnSync('/bin/chmod', ['-R', 'u+rwX', dir]);
+  unlockTree(dir);
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-module.exports = { acquireLock, createJob, listJobs, removeTree, writeJson };
+module.exports = { acquireLock, createJob, listJobs, removeTree, unlockTree, writeJson };

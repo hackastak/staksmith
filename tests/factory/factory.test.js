@@ -152,6 +152,9 @@ test('starts the agent without credentials, MCP servers or an unsandboxed shell'
   const [build, review] = dryRun({ turns: [buildTurn(), APPROVE], secrets: SECRETS }).calls();
   for (const call of [build, review]) {
     assert.ok(!JSON.stringify(call.env).includes('s3cret'), Object.keys(call.env).join());
+    assert.strictEqual(call.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1', 'it cannot read or write the user\'s memory');
+    const { claudeMdExcludes } = JSON.parse(call.args[call.args.indexOf('--settings') + 1]);
+    for (const file of ['.claude/CLAUDE.md', 'AGENTS.md']) assert.ok(claudeMdExcludes.includes(path.join(os.homedir(), file)), file);
     assert.match(call.env.CLAUDE_CODE_TMPDIR, /\/home-agent-tools\/session$/, 'its temp folder is not one the sandbox hides');
   }
   for (const flag of ['--strict-mcp-config', 'Bash(git commit *)', 'Bash(gh *)']) assert.ok(build.args.includes(flag), flag);
@@ -546,6 +549,33 @@ test('cleans up read-only folders left by the agent or a check', () => {
   const stopped = dryRun({ turns: [{ exec: lock, out: { ...DONE, status: 'blocked', blocked_reason: 'x' } }] });
   assert.strictEqual(stopped.cli('clean').status, 0);
   assert.deepStrictEqual(worktrees(stopped), []);
+});
+
+test('clean saves and removes a job with a file nobody can read', () => {
+  const run = dryRun({ turns: [{ files: { 'locked.txt': 'locked\n' }, exec: 'chmod 000 locked.txt', out: { ...DONE, status: 'blocked', blocked_reason: 'x' } }] });
+  const result = run.cli('clean');
+  assert.strictEqual(result.status, 0, result.stderr);
+  assert.match(run.read('change.diff'), /\+locked/);
+  assert.deepStrictEqual(worktrees(run), []);
+});
+
+test('refuses a Node whose folder contains a hidden one', () => {
+  const { nodeRoot } = require('../../scripts/factory/sandbox');
+  const home = path.join(root, 'node-home');
+  const install = dir => {
+    fs.mkdirSync(path.join(home, dir, 'bin'), { recursive: true });
+    return script(path.join(home, dir, 'bin', 'node'), '');
+  };
+  const [inHome, own] = [install('.'), install('.nvm/v22')];
+  const real = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    assert.throws(() => nodeRoot(inHome), /cannot hide .*node-home/);
+    assert.throws(() => nodeRoot('/bin/sh'), /installed in \/, so/);
+    assert.strictEqual(nodeRoot(own), path.join(home, '.nvm/v22'));
+  } finally {
+    process.env.HOME = real;
+  }
 });
 
 test('stops on a nested repo without commits, and can still clean it', () => {

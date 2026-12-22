@@ -34,9 +34,15 @@ function findExecutable(name, env) {
   return found;
 }
 
+// Worktrees are inside the home folder, so Claude Code finds the user's own
+// instructions there and takes them for the project's.
+const PERSONAL_INSTRUCTIONS = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.claude/CLAUDE.md', '.claude/AGENTS.md', '.claude/rules/**'];
+
 function settings({ cwd, home, gitDir }) {
+  const userHome = fs.realpathSync(os.homedir());
   return {
     disableAllHooks: true,
+    claudeMdExcludes: PERSONAL_INSTRUCTIONS.map(file => path.join(userHome, file)),
     attribution: { commit: '', pr: '', sessionUrl: false },
     sandbox: {
       enabled: true,
@@ -82,7 +88,9 @@ function runAgent({ role, cwd, home, gitDir, prompt, schema, resume, env = proce
   // /private/tmp by default. Without this, even `cat file` fails.
   const sessionTmp = path.join(bin, 'session');
   fs.mkdirSync(sessionTmp, { recursive: true });
-  const extra = { HOME: os.homedir(), CLAUDE_ENV_FILE: envFile, CLAUDE_CODE_TMPDIR: sessionTmp };
+  // Auto memory is shared by all of a repo's worktrees and written without asking. Left
+  // on, an issue could plant instructions there for the user's own later sessions.
+  const extra = { HOME: os.homedir(), CLAUDE_ENV_FILE: envFile, CLAUDE_CODE_TMPDIR: sessionTmp, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
   for (const name of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR']) if (env[name]) extra[name] = env[name];
 
   const result = spawnSync(process.execPath, [SUPERVISOR, findExecutable(env.FACTORY_CLAUDE_BIN || 'claude', env), ...args], {

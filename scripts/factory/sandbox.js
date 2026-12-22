@@ -30,10 +30,18 @@ const SHARED_DIRS = [
   '/private/tmp', '/private/var/tmp', '/private/var/folders', '/Volumes', '/Users/Shared', '/opt/homebrew/var', '/usr/local/var'
 ];
 
-const isWithin = (parent, child) => child === parent || child.startsWith(`${parent}${path.sep}`);
+const isWithin = (parent, child) => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : `${parent}${path.sep}`);
 
-/** The installation this Node runs from, which is often inside the home folder. */
-const nodeRoot = () => path.dirname(path.dirname(fs.realpathSync(process.execPath)));
+/**
+ * The installation this Node runs from, which is often inside the home folder.
+ * Commands may read all of it, so it must not contain a folder that is hidden from them.
+ */
+function nodeRoot(execPath = process.execPath) {
+  const root = path.dirname(path.dirname(fs.realpathSync(execPath)));
+  const exposed = [fs.realpathSync(os.homedir()), ...SHARED_DIRS].find(dir => fs.existsSync(dir) && isWithin(root, dir));
+  if (exposed) throw new Error(`Node is installed in ${root}, so the sandbox cannot hide ${exposed}. Run the factory with a Node from its own folder, such as one from nvm`);
+  return root;
+}
 
 /** An allowlist, so a credential nobody thought of stays out by default. */
 function safeEnv(env, extra = {}) {
@@ -130,6 +138,7 @@ function assertAvailable() {
   if (process.platform !== 'darwin' || !fs.existsSync(SANDBOX_EXEC)) {
     throw new Error('the factory runs agent-written code in a macOS sandbox, and sandbox-exec is not available here');
   }
+  nodeRoot();
 }
 
 /**

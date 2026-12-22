@@ -16,7 +16,7 @@ const { runAgent } = require('./agent');
 const { lintCommitMessage, lintPullRequest } = require('./lint-message');
 const { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, reviewPrompt, withoutComments } = require('./prompts');
 const { assertAvailable, isInPlace, runSandboxed, toolsDir } = require('./sandbox');
-const { createJob, removeTree } = require('./store');
+const { createJob, removeTree, unlockTree } = require('./store');
 const { changedFiles, commonDir, createWorktree, diff, fetchMain, findWorktree, head, patch, removeWorktree, snapshot } = require('./workspace');
 
 const MAX_RETRIES = { gate: 2, review: 1 };
@@ -314,7 +314,11 @@ function cleanJob(repo, job, paths, jobDir) {
   const work = findWorktree(repo.path, path.join(real, folder));
   const copies = fs.readdirSync(real).filter(name => name.startsWith('check-')).map(name => findWorktree(repo.path, path.join(real, name, folder)));
   const saved = path.join(jobDir, 'change.diff');
-  if (work && isInPlace(work.dir) && !fs.existsSync(saved)) fs.writeFileSync(saved, patch(work, job.base, snapshot(work)));
+  if (work && isInPlace(work.dir) && !fs.existsSync(saved)) {
+    // Git can't take a snapshot of a file it can't read.
+    unlockTree(work.dir);
+    fs.writeFileSync(saved, patch(work, job.base, snapshot(work)));
+  }
   for (const workspace of [work, ...copies]) if (workspace) removeWorktree(workspace);
   removeTree(real);
   return true;
