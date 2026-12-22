@@ -14,11 +14,13 @@ const { spawnSync } = require('child_process');
 
 const { runAgent } = require('./agent');
 const { lintCommitMessage, lintPullRequest } = require('./lint-message');
-const { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, reviewPrompt, withoutComments } = require('./prompts');
+const { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, hasInvisible, hiddenWords, reviewPrompt, withoutComments } = require('./prompts');
 const { assertAvailable, isInPlace, runSandboxed, toolsDir } = require('./sandbox');
 const { createJob, removeTree, unlockTree } = require('./store');
-const { changedFiles, commonDir, createWorktree, diff, fetchMain, findWorktree, head, patch, removeWorktree, snapshot } = require('./workspace');
+const { changedFiles, commonDir, createSource, createWorktree, diff, findWorktree, head, patch, removeWorktree, snapshot } = require('./workspace');
 
+/** A job's own git repo, in the job's folder. */
+const SOURCE = 'source.git';
 const MAX_RETRIES = { gate: 2, review: 1 };
 const GATE_TIMEOUT_MS = 20 * 60 * 1000;
 const ALWAYS_PROTECTED = ['.github/**', '**/.claude/**', '**/.mcp.json', '**/CLAUDE.md', '**/AGENTS.md', '**/.gitignore', '**/.gitattributes', '**/.gitmodules'];
@@ -28,19 +30,21 @@ class NeedsHuman extends Error {}
 
 const HISTORY_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { issue(number: $number) {
-    lastEditedAt
+    lastEditedAt bodyText
     labels: timelineItems(last: 100, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } }
     renames: timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { createdAt } } }
   } }
 }`;
 
 /**
- * The label approves the text as it was, and the author can still edit it. Call
- * this after reading the issue, so an edit made in between is caught.
+ * The label approves the text as GitHub showed it then. The author can still edit
+ * it, or have hidden some of it. Call this after reading the issue, so an edit
+ * made in between is caught.
  */
-function assertUnchangedSinceLabel(repo, number, gh) {
+function assertLabelCovers(issue, repo, gh) {
+  const { number } = issue;
   const [owner, name] = repo.github.split('/');
-  const { lastEditedAt, labels, renames } = gh([
+  const { lastEditedAt, bodyText, labels, renames } = gh([
     'api', 'graphql', '-f', `query=${HISTORY_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`
   ]).data.repository.issue;
   const latest = times => Math.max(0, ...times.filter(Boolean).map(time => Date.parse(time)));
@@ -49,6 +53,10 @@ function assertUnchangedSinceLabel(repo, number, gh) {
   if (labeled === 0) throw new Error(`cannot tell when issue #${number} got its "factory" label, remove it and add it again`);
   // Times are in whole seconds, so a tie counts as edited.
   if (edited >= labeled) throw new Error(`issue #${number} was edited after it got the "factory" label, read it again, then remove the label and add it back`);
+  const relabel = 'Edit the issue, then remove the "factory" label and add it back';
+  if (hasInvisible(`${issue.title}${issue.body}`)) throw new Error(`issue #${number} contains invisible characters. ${relabel}`);
+  const hidden = hiddenWords(issue.body, bodyText);
+  if (hidden.length > 0) throw new Error(`issue #${number} contains text that GitHub doesn't show, such as a link address or a hidden note: "${hidden.join(' ').slice(0, 300)}". ${relabel}`);
 }
 
 function fetchIssue(repo, number, env = process.env) {
@@ -66,7 +74,7 @@ function fetchIssue(repo, number, env = process.env) {
     }
     // Whoever added the label read the issue on GitHub, which doesn't show these.
     if (issue.body.includes('<!--')) throw new Error(`issue #${number} contains an HTML comment, which GitHub hides. Remove it, then remove the "factory" label and add it back`);
-    assertUnchangedSinceLabel(repo, number, gh);
+    assertLabelCovers(issue, repo, gh);
   }
   issue.body = withoutComments(issue.body);
   if (acceptanceCriteria(issue).length === 0) {
@@ -148,7 +156,7 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
   const issue = fetchIssue(repo, issueNumber, env);
   const criteria = acceptanceCriteria(issue);
   log(`#${issue.number} has ${criteria.length} acceptance criteria`);
-  const gitDir = commonDir(repo.path);
+  commonDir(repo.path); // Fails if the path is wrong, before a job is recorded.
   const store = createJob(paths.state, { repo: repo.name, issue: issue.number, title: issue.title, dryRun: true });
   const { job } = store;
   const root = path.join(paths.worktrees, job.id);
@@ -156,6 +164,7 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
   const inRoot = (...parts) => path.join(fs.realpathSync(root), ...parts);
   // Hackatrak credits a session to the folder it ran in, so keep the repo's name.
   const folder = path.basename(repo.path);
+  const gitDir = inRoot(SOURCE);
   const allChecks = [...repo.setup, ...repo.gate, ...repo.gateWithLocalhost];
   const cleanHome = inRoot('home-clean');
   const agentHome = inRoot('home-agent');
@@ -189,7 +198,8 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
     store.write(`${job.steps.length}-${role}.json`, run.raw);
     // A resumed session reports its running total, so keep one figure per session.
     const session = run.sessionId || `${role}-${job.steps.length}`;
-    job.sessions[session] = Math.max(job.sessions[session] || 0, run.costUsd);
+    job.sessions[session] = Math.max(job.sessions[session] || 0, run.costUsd ?? 0);
+    if (run.costUsd === null) job.costIncomplete = true;
     job.costUsd = Object.values(job.sessions).reduce((sum, cost) => sum + cost, 0);
     record.ok = !run.error;
     record.denials = run.denials;
@@ -208,7 +218,7 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
   /** Give `use` a fresh checkout and a path for a home, then delete both. Paths are never reused. */
   const inCleanCopy = (base, tree, use) => {
     const name = `check-${++checkouts}`;
-    const copy = createWorktree(repo.path, inRoot(name, folder), base, tree);
+    const copy = createWorktree(gitDir, inRoot(name, folder), base, tree);
     const home = inRoot(`home-${name}`);
     try {
       return use(copy, home);
@@ -277,10 +287,10 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
   };
 
   try {
-    const base = step('worktree', () => fetchMain(repo.path));
+    const base = step('worktree', () => createSource(repo.path, gitDir));
     store.save({ base });
     baseline(base);
-    work = createWorktree(repo.path, inRoot(folder), base);
+    work = createWorktree(gitDir, inRoot(folder), base);
     store.save({ worktree: work.dir });
     cloneHome(cleanHome, agentHome);
     if (repo.setup.length > 0 && !commands('setup', repo.setup, { cwd: work.dir, home: agentHome }).every(r => r.ok)) throw new NeedsHuman('setup failed');
@@ -311,9 +321,15 @@ function cleanJob(repo, job, paths, jobDir) {
   if (!fs.existsSync(root)) return false;
   const folder = path.basename(repo.path);
   const real = fs.realpathSync(root);
-  const work = findWorktree(repo.path, path.join(real, folder));
-  const copies = fs.readdirSync(real).filter(name => name.startsWith('check-')).map(name => findWorktree(repo.path, path.join(real, name, folder)));
+  // Older jobs used worktrees of the user's own repo.
+  const source = fs.existsSync(path.join(real, SOURCE)) ? path.join(real, SOURCE) : repo.path;
+  const dir = path.join(real, folder);
+  const work = findWorktree(source, dir);
+  const copies = fs.readdirSync(real).filter(name => name.startsWith('check-')).map(name => findWorktree(source, path.join(real, name, folder)));
   const saved = path.join(jobDir, 'change.diff');
+  if (!work && fs.existsSync(dir) && !fs.existsSync(saved)) {
+    throw new Error(`git no longer knows the worktree ${dir}, so its changes cannot be saved. Copy what you need, then delete ${real}`);
+  }
   if (work && isInPlace(work.dir) && !fs.existsSync(saved)) {
     // Git can't take a snapshot of a file it can't read.
     unlockTree(work.dir);

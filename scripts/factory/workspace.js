@@ -1,6 +1,10 @@
 /**
  * The git side of a job: isolated worktrees, and snapshots of what changed.
  *
+ * The worktrees belong to a repo made for the job, which holds only main's history.
+ * Agent-written code can read all of it and the gate has internet access, so the
+ * user's own repo, with its unpushed branches, stashes and config, stays out of reach.
+ *
  * An agent can write anything in its worktree, including the `.git` file that
  * says where the repo is. Every command here names the git directory itself, so
  * a planted one, with its own config and hooks, is never used. Hooks are off too:
@@ -42,9 +46,13 @@ function findWorktree(repoPath, dir) {
   return gitDir ? { dir, gitDir } : null;
 }
 
-function fetchMain(repoPath) {
+/** Fetch main, and copy its history into a new bare repo at `source`. Returns main's commit. */
+function createSource(repoPath, source) {
   run(['-C', repoPath, 'fetch', '--quiet', 'origin', 'main']);
-  return run(['-C', repoPath, 'rev-parse', 'origin/main']).trim();
+  run(['init', '--quiet', '--bare', '--template=', '--initial-branch=main', source]);
+  // Tags that point into main come along, for builds that run `git describe`.
+  run(['-C', source, 'fetch', '--quiet', '--no-auto-maintenance', commonDir(repoPath), '+refs/remotes/origin/main:refs/heads/main']);
+  return run(['-C', source, 'rev-parse', 'main']).trim();
 }
 
 /**
@@ -107,4 +115,4 @@ function changedFiles(workspace, base, tree) {
   return files;
 }
 
-module.exports = { changedFiles, commonDir, createWorktree, diff, fetchMain, findWorktree, head, patch, removeWorktree, snapshot };
+module.exports = { changedFiles, commonDir, createSource, createWorktree, diff, findWorktree, head, patch, removeWorktree, snapshot };

@@ -21,7 +21,7 @@ const { cleanJob, runJob } = require('./pipeline');
 const { acquireLock, listJobs } = require('./store');
 
 const USAGE = 'usage: factory run <repo> <issue> --dry-run | factory status [--json] | factory clean';
-const money = value => `$${value.toFixed(2)}`;
+const cost = job => `${job.costIncomplete ? 'at least ' : ''}$${job.costUsd.toFixed(2)}`;
 
 function run(args) {
   const [name, issue, ...flags] = args;
@@ -35,7 +35,7 @@ function run(args) {
     const { job, dir } = runJob({ repo, issueNumber: Number(issue), paths: paths(), log: line => console.log(`[factory] ${line}`) });
     console.log(`\n${job.status}: ${job.repo} #${job.issue} ${job.title}`);
     if (job.reason) console.log(`reason:   ${job.reason}`);
-    console.log(`cost:     ${money(job.costUsd)} (estimate), retries: gate ${job.retries.gate}, review ${job.retries.review}`);
+    console.log(`cost:     ${cost(job)} (estimate), retries: gate ${job.retries.gate}, review ${job.retries.review}`);
     if (job.worktree && job.status !== 'dry-run-passed') console.log(`worktree: ${job.worktree}`);
     console.log(`job:      ${dir}`);
     return job.status === 'dry-run-passed' ? 0 : 1;
@@ -48,7 +48,7 @@ function status(args) {
   const jobs = listJobs(paths().state);
   if (args[0] === '--json') console.log(JSON.stringify(jobs, null, 2));
   else if (jobs.length === 0) console.log('no factory jobs yet');
-  else for (const job of jobs) console.log(`${job.status.padEnd(15)} ${job.stage.padEnd(9)} ${money(job.costUsd).padStart(6)}  ${job.repo} #${job.issue} ${job.title}`);
+  else for (const job of jobs) console.log(`${job.status.padEnd(15)} ${job.stage.padEnd(9)} ${cost(job).padStart(15)}  ${job.repo} #${job.issue} ${job.title}`);
   return 0;
 }
 

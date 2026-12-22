@@ -38,6 +38,27 @@ function withoutComments(body) {
   return body.replace(new RegExp(`${code.source}|${comment.source}`, 'gm'), match => (match.startsWith('<!--') ? '' : match));
 }
 
+/**
+ * Words in an issue's Markdown that its page on GitHub doesn't show, given the page's
+ * text. Comparing the two catches every way of hiding text, not just known ones. It
+ * also reports link addresses and image descriptions, which the page doesn't spell out.
+ */
+function hiddenWords(body, shown) {
+  const words = text => text.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) || [];
+  const left = new Map();
+  for (const word of words(shown)) left.set(word, (left.get(word) || 0) + 1);
+  // The page doesn't show a code block's language, and its text leaves out list numbers.
+  const source = body.replace(/^([ \t]*(?:`{3,}|~{3,}))[ \t]*[\w+#.-]{1,20}[ \t]*$/gm, '$1').replace(/^([ \t]*)\d{1,9}[.)](?=\s)/gm, '$1');
+  return words(source).filter(word => {
+    const count = left.get(word) || 0;
+    left.set(word, count - 1);
+    return count <= 0;
+  });
+}
+
+/** Characters that take up no space, which can spell out text nobody sees. Emoji use the three that are allowed. */
+const hasInvisible = text => /\p{Default_Ignorable_Code_Point}/u.test(text.replace(/\u200D|\uFE0E|\uFE0F/g, ''));
+
 /** Blank out fenced code, whose `#` and `-` lines aren't headings or items. A fence that never closes is left as text. */
 function withoutCode(lines) {
   const kept = [...lines];
@@ -147,4 +168,4 @@ The build, lint and tests already pass, so look for what they can't catch:
 ${criteriaBlock(acceptanceCriteria(issue))}
 Beyond the criteria, reject only for problems worth another round, and give each one a file, a line and a concrete failure. Approve if there are none. Style preferences aren't findings.`;
 
-module.exports = { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, reviewPrompt, withoutComments };
+module.exports = { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, hasInvisible, hiddenWords, reviewPrompt, withoutComments };

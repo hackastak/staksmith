@@ -63,7 +63,7 @@ function settings({ cwd, home, gitDir }) {
 
 const shellQuote = value => `'${value.replace(/'/g, `'\\''`)}'`;
 
-/** `home` is the throwaway home for the session's commands, `gitDir` the repo's shared git directory. */
+/** `home` is the throwaway home for the session's commands, `gitDir` the git directory its worktree belongs to. */
 function runAgent({ role, cwd, home, gitDir, prompt, schema, resume, env = process.env }) {
   const { tools, sources, mode, budgetUsd, timeoutMs } = ROLES[role];
   const args = [
@@ -108,7 +108,8 @@ function runAgent({ role, cwd, home, gitDir, prompt, schema, resume, env = proce
   return {
     raw: result.stdout || '',
     sessionId: output.session_id,
-    costUsd: output.total_cost_usd || 0,
+    // Null when unknown: a session that was killed or timed out reports nothing.
+    costUsd: output.total_cost_usd ?? null,
     denials: (output.permission_denials || []).map(d => d.tool_input?.command || d.tool_name),
     data: failed ? null : output.structured_output,
     error: failed ? `${role} agent failed: ${String(detail).slice(0, 500)}` : null

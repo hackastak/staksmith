@@ -46,7 +46,7 @@ function createJob(stateDir, fields) {
   fs.mkdirSync(dir, { recursive: true });
   const job = {
     id, ...fields, pid: process.pid, status: 'running', stage: 'intake', reason: null,
-    startedAt: now, finishedAt: null, retries: { gate: 0, review: 0 }, costUsd: 0, sessions: {}, steps: []
+    startedAt: now, finishedAt: null, retries: { gate: 0, review: 0 }, costUsd: 0, costIncomplete: false, sessions: {}, steps: []
   };
   const save = changes => {
     Object.assign(job, changes);
