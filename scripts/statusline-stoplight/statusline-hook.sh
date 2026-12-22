@@ -1459,6 +1459,10 @@ if [[ "$pre_guard_state" == "idle" ]]; then
         find "$STATE_DIR/pr-cache" -maxdepth 1 -type f \
             -mmin +"$((STATE_RETENTION_SEC / 60))" \
             -delete 2>/dev/null || true
+        # Locks are empty directories, left behind when a lookup is killed.
+        find "$STATE_DIR/pr-cache" -maxdepth 1 -type d -name '*.lock' \
+            -mmin +"$((STATE_RETENTION_SEC / 60))" \
+            -delete 2>/dev/null || true
     fi
 fi
 # 🔴 waiting (needs you) · 🟢 idle (done, ready — a passive "don't forget me") ·
