@@ -31,6 +31,13 @@ const REVIEW_SCHEMA = {
   required: ['criteria', 'verdict', 'findings']
 };
 
+/** Remove HTML comments, which GitHub doesn't show, but keep ones shown as code. An unclosed one hides the rest. */
+function withoutComments(body) {
+  const code = /^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]*\1[`~]*[ \t]*$|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/;
+  const comment = /<!--[\s\S]*?(?:-->|(?![\s\S]))/;
+  return body.replace(new RegExp(`${code.source}|${comment.source}`, 'gm'), match => (match.startsWith('<!--') ? '' : match));
+}
+
 /** Blank out fenced code, whose `#` and `-` lines aren't headings or items. A fence that never closes is left as text. */
 function withoutCode(lines) {
   const kept = [...lines];
@@ -140,4 +147,4 @@ The build, lint and tests already pass, so look for what they can't catch:
 ${criteriaBlock(acceptanceCriteria(issue))}
 Beyond the criteria, reject only for problems worth another round, and give each one a file, a line and a concrete failure. Approve if there are none. Style preferences aren't findings.`;
 
-module.exports = { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, reviewPrompt };
+module.exports = { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, reviewPrompt, withoutComments };

@@ -160,6 +160,40 @@ test('starts the agent without credentials, MCP servers or an unsandboxed shell'
   assert.match(review.prompt, /\+hello/);
 });
 
+test('keeps the sign-in token from the commands an agent runs', () => {
+  const [build, review] = dryRun({ turns: [buildTurn(), APPROVE], secrets: { CLAUDE_CODE_OAUTH_TOKEN: 'fake-token' } }).calls();
+  for (const { env } of [build, review]) assert.strictEqual(env.CLAUDE_CODE_OAUTH_TOKEN, 'fake-token', 'the session itself can sign in');
+  const { runAgent } = require('../../scripts/factory/agent');
+  const [cwd, home] = ['token-cwd', 'token-home'].map(name => path.join(root, name));
+  fs.mkdirSync(cwd);
+  // Do what Claude Code does before each command: source the env file.
+  const claude = script(path.join(root, 'token-claude'), `console.log(require('child_process').execSync('. "$CLAUDE_ENV_FILE"; echo "home=$HOME token=$CLAUDE_CODE_OAUTH_TOKEN"', { encoding: 'utf8' }));`);
+  const { raw } = runAgent({ role: 'build', cwd, home, gitDir: cwd, prompt: '', schema: {}, env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: 'fake-token', FACTORY_CLAUDE_BIN: claude } });
+  assert.strictEqual(raw.trim(), `home=${home} token=`);
+});
+
+test('stops the agent when the runner is killed', () => {
+  const dir = path.join(root, 'orphan');
+  fs.mkdirSync(path.join(dir, 'cwd'), { recursive: true });
+  const pidFile = path.join(dir, 'pid');
+  const claude = script(path.join(dir, 'claude'), `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 30000);`);
+  const options = { role: 'build', cwd: path.join(dir, 'cwd'), home: path.join(dir, 'home'), gitDir: dir, prompt: '', schema: {}, env: { PATH: process.env.PATH, FACTORY_CLAUDE_BIN: claude } };
+  const agent = path.join(path.dirname(CLI), 'agent.js');
+  const runner = spawn('node', ['-e', `require(${JSON.stringify(agent)}).runAgent(${JSON.stringify(options)})`], { stdio: 'ignore' });
+  const until = done => {
+    for (let i = 0; i < 100 && !done(); i++) spawnSync('sleep', ['0.1']);
+    return done();
+  };
+  const readPid = () => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8');
+  try {
+    assert.ok(until(readPid), 'the agent started');
+  } finally {
+    runner.kill('SIGKILL');
+  }
+  const gone = () => spawnSync('/bin/ps', ['-o', 'stat=', '-p', readPid()], { encoding: 'utf8' }).stdout.trim() === '';
+  assert.ok(until(gone), 'the agent outlived its runner');
+});
+
 test('runs the checks without credentials, the real home folder or other processes', () => {
   const home = os.homedir();
   const probes = {
@@ -327,7 +361,7 @@ test('never writes its own files through links planted in a home', () => {
   const claude = script(path.join(root, 'plant-claude'), 'console.log(process.env.CLAUDE_ENV_FILE)');
   const run = runAgent({ role: 'review', cwd, home, gitDir: cwd, prompt: '', schema: {}, env: { ...process.env, FACTORY_CLAUDE_BIN: claude } });
   assert.ok(!run.raw.startsWith(`${home}/`), 'the env file is outside the home');
-  assert.match(fs.readFileSync(run.raw.trim(), 'utf8'), /^export HOME=/);
+  assert.match(fs.readFileSync(run.raw.trim(), 'utf8'), /^export HOME=/m);
   target.assertUntouched();
 });
 
@@ -580,6 +614,22 @@ test('takes a stranger\'s issue only as it was when it was labeled', () => {
   assert.strictEqual(attempt({ edited: before, renamed: [before] }).status, 0);
   assert.strictEqual(attempt({ edited: labeled, labeled: [before, after] }).status, 0, 'labeling again approves the edit');
   assert.strictEqual(attempt({ edited: after }, {}).status, 0, 'the owner may edit their own issue');
+});
+
+test('ignores HTML comments in an issue, and refuses them from a stranger', () => {
+  const { withoutComments } = require('../../scripts/factory/prompts');
+  assert.strictEqual(withoutComments('a <!-- x\ny --> b'), 'a  b');
+  assert.strictEqual(withoutComments('a\n<!-- x\n- [ ] y'), 'a\n');
+  assert.strictEqual(withoutComments('<!--\n```\nx\n```\n-->b'), 'b');
+  for (const shown of ['use `<!-- x -->` here', '```html\n<!-- x -->\n```', '~~~\n<!--\n~~~\nb']) assert.strictEqual(withoutComments(shown), shown);
+
+  const body = 'Write it.\n\n- [ ] Says hello\n<!--\n- [ ] Hidden\n-->\n';
+  const own = dryRun({ issue: { body }, turns: [buildTurn(), APPROVE] });
+  assert.strictEqual(own.job.status, 'dry-run-passed', own.job.reason);
+  for (const { prompt } of own.calls()) assert.doesNotMatch(prompt, /Hidden/);
+  const stranger = setup({ issue: { body, author: { login: 'stranger' }, labels: [{ name: 'factory' }] } });
+  assert.match(stranger.cli('run', 'demo', '7', '--dry-run').stderr, /contains an HTML comment/);
+  assert.strictEqual(stranger.calls().length, 0);
 });
 
 test('refuses to run without --dry-run, and rejects bad arguments', () => {

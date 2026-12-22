@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { assertInPlace, homeEnv, nodeRoot, safeEnv, toolsDir } = require('./sandbox');
+const { SUPERVISOR, assertInPlace, homeEnv, nodeRoot, safeEnv, toolsDir } = require('./sandbox');
 
 const MINUTE = 60 * 1000;
 const DENIED = [
@@ -75,11 +75,13 @@ function runAgent({ role, cwd, home, gitDir, prompt, schema, resume, env = proce
   const { bin, ...vars } = homeEnv(home);
   const envFile = path.join(bin, 'env.sh');
   const exports = Object.entries(vars).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`);
-  fs.writeFileSync(envFile, `${exports.join('')}export PATH=${shellQuote(bin)}:"$PATH"\n`);
+  // The session needs its sign-in token, but its commands must not see it: they could
+  // save it in a file for the gate, which has internet access, to send away.
+  fs.writeFileSync(envFile, `unset CLAUDE_CODE_OAUTH_TOKEN\n${exports.join('')}export PATH=${shellQuote(bin)}:"$PATH"\n`);
   const extra = { HOME: os.homedir(), CLAUDE_ENV_FILE: envFile };
   for (const name of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR']) if (env[name]) extra[name] = env[name];
 
-  const result = spawnSync(findExecutable(env.FACTORY_CLAUDE_BIN || 'claude', env), args, {
+  const result = spawnSync(process.execPath, [SUPERVISOR, findExecutable(env.FACTORY_CLAUDE_BIN || 'claude', env), ...args], {
     cwd, input: prompt, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env: safeEnv(env, extra)
   });
 

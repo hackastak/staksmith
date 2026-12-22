@@ -14,7 +14,7 @@ const { spawnSync } = require('child_process');
 
 const { runAgent } = require('./agent');
 const { lintCommitMessage, lintPullRequest } = require('./lint-message');
-const { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, reviewPrompt } = require('./prompts');
+const { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, reviewPrompt, withoutComments } = require('./prompts');
 const { assertAvailable, isInPlace, runSandboxed, toolsDir } = require('./sandbox');
 const { createJob, removeTree } = require('./store');
 const { changedFiles, commonDir, createWorktree, diff, fetchMain, findWorktree, head, patch, removeWorktree, snapshot } = require('./workspace');
@@ -64,8 +64,11 @@ function fetchIssue(repo, number, env = process.env) {
     if (!issue.labels.some(label => label.name === 'factory')) {
       throw new Error(`issue #${number} was written by ${issue.author.login} and has no "factory" label`);
     }
+    // Whoever added the label read the issue on GitHub, which doesn't show these.
+    if (issue.body.includes('<!--')) throw new Error(`issue #${number} contains an HTML comment, which GitHub hides. Remove it, then remove the "factory" label and add it back`);
     assertUnchangedSinceLabel(repo, number, gh);
   }
+  issue.body = withoutComments(issue.body);
   if (acceptanceCriteria(issue).length === 0) {
     throw new Error(`issue #${number} has no acceptance criteria to review against, add a list under an "Acceptance criteria" heading`);
   }

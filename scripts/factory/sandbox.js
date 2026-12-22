@@ -145,4 +145,4 @@ function runSandboxed([command, ...args], { cwd, home, readable = [], localhost 
   });
 }
 
-module.exports = { assertAvailable, assertInPlace, homeEnv, isInPlace, nodeRoot, runSandboxed, safeEnv, toolsDir };
+module.exports = { SUPERVISOR, assertAvailable, assertInPlace, homeEnv, isInPlace, nodeRoot, runSandboxed, safeEnv, toolsDir };
