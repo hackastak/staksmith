@@ -46,11 +46,11 @@ const args = process.argv.slice(2);
 fs.appendFileSync(process.env.FAKE_GH + '/calls', args.join(' ').replace(/\\s+/g, ' ') + '\\n');
 const data = JSON.parse(fs.readFileSync(process.env.FAKE_GH + '/data.json', 'utf8'));
 let out;
-if (args[0] === 'api') out = data.commitPulls;
+if (args[0] === 'api') out = data.commitSearch && { data: { search: { nodes: data.commitSearch } } };
 else if (args[1] === 'list') out = data.search;
-else out = /^\\d+$/.test(args[2]) ? data.byNumber : data.byBranch;
+else out = args[2].startsWith('https://') ? data.byUrl : data.byBranch;
 setTimeout(() => {
-  if (!out) { if (args[0] === 'api') console.log('{"message":"No commit found"}'); process.exit(1); }
+  if (!out) { if (args[0] === 'api') console.log('{"message":"API rate limit exceeded"}'); process.exit(1); }
   const jq = spawnSync('jq', ['-r', args[args.indexOf('--jq') + 1]], { input: JSON.stringify(out), encoding: 'utf8' });
   process.stdout.write(jq.stdout);
   process.exit(jq.status);
@@ -107,8 +107,12 @@ async function show(data) {
 }
 
 const checks = (...conclusions) => conclusions.map(conclusion => ({ conclusion }));
-const restPull = (sha, fields = {}) => ({ number: 42, state: 'open', merge_commit_sha: 'f'.repeat(40), head: { sha }, ...fields });
-const searchHit = (sha, fields = {}) => ({ ...PR, commits: [{ oid: sha }], ...fields });
+const link = number => `https://github.com/me/demo/pull/${number}`;
+/** The same search results in both shapes: for `gh api graphql`, and for the `gh pr list` it replaced. */
+const found = (...prs) => ({
+  commitSearch: prs.map(({ number = 42, state = 'OPEN', oid }) => ({ url: link(number), state, commits: { nodes: [{ commit: { oid: 'b'.repeat(40) } }, { commit: { oid } }] } })),
+  search: prs.map(({ number = 42, state = 'OPEN', oid }) => ({ ...PR, number, url: link(number), state, commits: [{ oid }] }))
+});
 
 async function main() {
   console.log('status line PR lookup:');
@@ -130,24 +134,28 @@ async function main() {
 
   await test('finds the PR by commit when the branch name does not match, with its review and CI state', async () => {
     const full = { ...PR, reviewDecision: 'APPROVED' };
-    const { text } = await show(sha => ({ commitPulls: [restPull(sha)], byNumber: full, search: [searchHit(sha, full)] }));
+    const { text, calls } = await show(oid => {
+      const data = found({ oid });
+      return { ...data, search: [{ ...data.search[0], ...full }], byUrl: full };
+    });
     assert.strictEqual(text.slice(text.indexOf('#42')).split('\n')[0], looks.approved);
+    if (!process.env.STATUSLINE_SCRIPT) assert.match(calls().at(-1), /^pr view https:\/\/github\.com\/me\/demo\/pull\/42 /);
   });
 
   await test('prefers the one open PR, and shows nothing when the match is ambiguous', async () => {
-    const closed = await show(sha => ({
-      commitPulls: [restPull(sha, { number: 7, state: 'closed' }), restPull(sha)], byNumber: PR,
-      search: [searchHit(sha, { number: 7, state: 'CLOSED' }), searchHit(sha)]
-    }));
+    const closed = await show(oid => ({ ...found({ number: 7, state: 'CLOSED', oid }, { oid }), byUrl: PR }));
     assert.match(closed.text, /#42/);
-    const two = await show(sha => ({
-      commitPulls: [restPull(sha, { number: 7 }), restPull(sha)], byNumber: PR, search: [searchHit(sha, { number: 7 }), searchHit(sha)]
-    }));
+    const two = await show(oid => ({ ...found({ number: 7, oid }, { oid }), byUrl: PR }));
     assert.doesNotMatch(two.text, /#42|#7/);
   });
 
-  await test('does not credit a merge commit to the PR it merged', async () => {
-    const { text } = await show(sha => ({ commitPulls: [restPull('a'.repeat(40), { state: 'closed', merge_commit_sha: sha })], byNumber: { ...PR, state: 'MERGED' }, search: [searchHit('a'.repeat(40))] }));
+  await test('still finds a PR that was closed without merging', async () => {
+    const { text } = await show(oid => ({ ...found({ state: 'CLOSED', oid }), byUrl: { ...PR, state: 'CLOSED' } }));
+    assert.match(text, /#42/);
+  });
+
+  await test('ignores a PR that only mentions the commit, such as the one a merge commit merged', async () => {
+    const { text } = await show(() => ({ ...found({ state: 'MERGED', oid: 'a'.repeat(40) }), byUrl: { ...PR, state: 'MERGED' } }));
     assert.doesNotMatch(text, /#42/);
   });
 
@@ -176,10 +184,11 @@ async function main() {
 
   console.log('request volume:');
 
-  await test('never uses the GitHub search, which costs far more than a lookup', async () => {
+  await test('never loads the commits and checks of every match, which is what used up the limit', async () => {
     const { calls } = await show(() => ({}));
     assert.deepStrictEqual(calls().filter(call => call.startsWith('pr list')), []);
     assert.strictEqual(calls().length, 2, calls().join('\n'));
+    assert.doesNotMatch(calls()[1], /author|statusCheckRollup/);
   });
 
   await test('starts one lookup however many times it redraws meanwhile', async () => {
@@ -199,6 +208,20 @@ async function main() {
     for (let i = 0; i < 60 && ctx.calls().length < 2; i++) await sleep(50);
     assert.strictEqual(ctx.calls().length, 2);
     await ctx.settle();
+  });
+
+  await test('the daily cleanup removes old locks and keeps recent ones', async () => {
+    const ctx = await show(() => ({ byBranch: PR }));
+    const [stale, recent] = ['stale', 'recent'].map(name => path.join(ctx.cache, `${name}.lock`));
+    [stale, recent].forEach(dir => fs.mkdirSync(dir));
+    ctx.age(stale, 3 * 86400);
+    const result = spawnSync(path.join(path.dirname(SCRIPT), 'statusline-hook.sh'), [], {
+      env: { ...process.env, STATUSLINE_STATE_DIR: path.dirname(ctx.cache) }, encoding: 'utf8',
+      input: JSON.stringify({ hook_event_name: 'Stop', session_id: 's', cwd: root })
+    });
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.ok(!fs.existsSync(stale), 'the old lock is removed');
+    assert.ok(fs.existsSync(recent) && fs.existsSync(ctx.file), 'recent entries are kept');
   });
 
   await sleep(200);

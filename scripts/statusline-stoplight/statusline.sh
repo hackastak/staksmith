@@ -128,7 +128,7 @@ _ci_token() {
 # background: it calls `gh`, which takes a second or more.
 #   $1 checkout directory   $2 cache file
 _refresh_pr_cache() {
-    local dir="$1" cache="$2" lock="$2.lock" line="" prev_state="" sha num origin host="" mtime
+    local dir="$1" cache="$2" lock="$2.lock" line="" prev_state="" sha url origin host="" mtime
     # Join with \x1f, not tab: `read` collapses runs of tabs, so an empty
     # reviewDecision would swallow the CI field. CI is reduced to one word here
     # so the render path only maps a token: any failure → FAILURE, else any
@@ -145,7 +145,8 @@ _refresh_pr_cache() {
     mkdir -p "$STATE_DIR/pr-cache"
     # One lookup at a time per entry. Renders come ~3/sec and each sees a stale
     # entry until the first lookup lands, so without this they pile up. A lock
-    # older than the live TTL belongs to a lookup that died.
+    # older than the live TTL belongs to a lookup that died. Two renders can both
+    # take over an expired lock; the cost is one extra lookup.
     if ! mkdir "$lock" 2>/dev/null; then
         mtime=$(_mtime "$lock"); [[ "$mtime" =~ ^[0-9]+$ ]] || return 0
         [[ $(( $(date +%s) - mtime )) -ge "$PR_CACHE_LIVE_TTL_SEC" ]] || return 0
@@ -165,24 +166,27 @@ _refresh_pr_cache() {
 
         line=$(cd "$dir" && GH_HOST="$host" gh pr view --json "$fields" --jq "$format" 2>/dev/null | tr '\t' '\037')
         # `gh pr view` goes by branch NAME, so it misses when a worktree's branch
-        # is named differently from the PR's. Ask which PR holds the HEAD commit
-        # instead: the single open one, else the only match. This uses the REST
-        # commit lookup because searching PRs with their commits and checks costs
-        # enough GraphQL points to use up the hourly limit. REST also returns the
-        # PR that a merge commit merged, which isn't the PR being worked on.
+        # is named differently from the PR's. Search for the HEAD commit instead,
+        # and take the single open PR that contains it, else the only match. The
+        # query asks for commit ids alone and costs 1 GraphQL point; `gh pr list
+        # --json commits,statusCheckRollup` also loads authors and checks for every
+        # match, which adds up to the hourly limit. The REST commits/<sha>/pulls
+        # endpoint is no substitute: it omits fork PRs and PRs closed unmerged.
         if [[ -z "$line" ]]; then
             sha=$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)
             if [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then
-                num=$(cd "$dir" && GH_HOST="$host" gh api "repos/{owner}/{repo}/commits/$sha/pulls" \
-                    --jq '[ .[] | select(.merge_commit_sha != "'"$sha"'") ] as $matches
-                          | [ $matches[] | select(.state == "open") ] as $open
-                          | if ($open | length) == 1 then $open[0].number
+                url=$(cd "$dir" && GH_HOST="$host" gh api graphql -F q="$sha repo:{owner}/{repo} is:pr" \
+                    -f query='query($q: String!) { search(query: $q, type: ISSUE, first: 30) { nodes {
+                        ... on PullRequest { url state commits(first: 100) { nodes { commit { oid } } } } } } }' \
+                    --jq '[ .data.search.nodes[] | select(any(.commits.nodes[]?; .commit.oid == "'"$sha"'")) ] as $matches
+                          | [ $matches[] | select(.state == "OPEN") ] as $open
+                          | if ($open | length) == 1 then $open[0].url
                             elif ($open | length) > 1 then empty
-                            elif ($matches | length) == 1 then $matches[0].number
+                            elif ($matches | length) == 1 then $matches[0].url
                             else empty end' 2>/dev/null)
-                # On an error gh prints the response body, so check for a number.
-                if [[ "$num" =~ ^[1-9][0-9]*$ ]]; then
-                    line=$(cd "$dir" && GH_HOST="$host" gh pr view "$num" --json "$fields" --jq "$format" 2>/dev/null | tr '\t' '\037')
+                # On an error gh prints the response body, so check for a PR link.
+                if [[ "$url" =~ ^https?://[^[:space:]]+/pull/[1-9][0-9]*$ ]]; then
+                    line=$(cd "$dir" && GH_HOST="$host" gh pr view "$url" --json "$fields" --jq "$format" 2>/dev/null | tr '\t' '\037')
                 fi
             fi
         fi
