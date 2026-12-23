@@ -219,6 +219,44 @@ test('.gitattributes and git config cannot hide lines', () => {
   assertBlocked(commit(), 'a.txt:1');
 });
 
+test('a home path after a compiler flag or an escape is found', () => {
+  const { stage, commit } = makeRepo();
+  stage('a.txt', `cc -I${HOME_PATH}\n"log\\n${HOME_PATH}"\nhttps://site.io/a${HOME_PATH}\n`);
+  assertBlocked(commit(), 'a.txt:1', 'a.txt:2', '2 findings.');
+});
+
+test('a very long line does not stall the scan', () => {
+  const { stage, run } = makeRepo();
+  stage('a.txt', `${'a1b2c3d4'.repeat(125000)}\n${'-'.repeat(1e6)}\n`);
+  assertCommitted(run(process.execPath, [SCAN, 'staged'], { timeout: 20000 }));
+});
+
+test('diff.relative does not hide files outside the current folder', () => {
+  const { repo, git, write, stage, run } = makeRepo();
+  git('config', 'diff.relative', 'true');
+  write('top.txt', `${EMAIL}\n`);
+  stage('sub/a.txt', 'clean\n');
+  assertBlocked(run(process.execPath, [SCAN, 'staged'], { cwd: path.join(repo, 'sub') }), 'top.txt:1');
+});
+
+test('a merge commit only counts what is in neither parent', () => {
+  const { git, write, stage, commit, run } = makeRepo();
+  stage('f.txt', 'base\n');
+  assertCommitted(commit());
+  git('switch', '-q', '-c', 'other');
+  write('g.txt', `${EMAIL}\n`);
+  stage('f.txt', `${HOST}\nother\n`);
+  assertCommitted(commit('--no-verify'));
+  git('switch', '-q', '-');
+  stage('f.txt', 'mine\n');
+  assertCommitted(commit());
+  assert.notStrictEqual(run('git', ['merge', 'other']).status, 0);
+  stage('f.txt', `${HOST}\nmine\n${SECRET}\n`);
+  assertBlocked(commit(), 'f.txt:3', '1 finding.');
+  stage('f.txt', `${HOST}\nmine\nother\n`);
+  assertCommitted(commit());
+});
+
 test('a binary file is named as not checked', () => {
   const { stage, commit } = makeRepo();
   stage('a.bin', Buffer.from([1, 0, 2]));
@@ -350,6 +388,21 @@ else {
     const result = commit();
     assertBlocked(result, 'src/a.js:2', 'github-pat');
     assert.ok(!result.stderr.includes(token));
+  });
+
+  test('real gitleaks: a token is found in files it skips by default', () => {
+    const { write, stage, commit } = makeRepo({ PATH });
+    const names = ['package-lock.json', 'yarn.lock', 'go.sum', 'a.svg', 'gitleaks.toml', 'node_modules/x/a.js'];
+    for (const name of names) write(name, `fine\nconst t = "${token}";\n`);
+    stage('a.txt', 'clean\n');
+    assertBlocked(commit(), ...names.map(name => `${name}:2  github-pat`), `${names.length} findings.`);
+  });
+
+  test('real gitleaks: hashes in go.sum are not secrets', () => {
+    const { stage, commit } = makeRepo({ PATH });
+    const hash = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 73 + 41) % 256)).toString('base64');
+    stage('go.sum', `cloud.google.com/go/auth v0.17.0 h1:${hash}\n`);
+    assertCommitted(commit());
   });
 
   test('real gitleaks: a clean change commits', () => {

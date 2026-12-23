@@ -35,7 +35,20 @@ const BLOCKED = [
   'git commit \\\n  --no-verify',
   'bash -c "git commit -n"',
   'echo $(git commit -n)',
-  'cat <<EOF\ntext\nEOF\ngit commit -n'
+  'cat <<EOF\ntext\nEOF\ngit commit -n',
+  'out="$(git commit -n -m x)"',
+  'echo "`git commit -n -m x`"',
+  'git commit -m "$(cat msg)" -n',
+  'git commit -m $(cat msg) -n',
+  'echo "$( (true); git commit -n)"',
+  'echo $((1<<2))\ngit commit -n -m x',
+  'git --config-env=core.hooksPath=X commit -m x',
+  'git config core.hooksPath /dev/null && git commit -m x',
+  'git config --local core.hookspath /dev/null',
+  'git config set core.hooksPath /dev/null',
+  'git config --unset core.hooksPath',
+  'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x',
+  'export GIT_CONFIG_KEY_0=core.hooksPath'
 ];
 
 const ALLOWED = [
@@ -49,6 +62,14 @@ const ALLOWED = [
   'git commit --no-edit --amend',
   'git commit -m "$(cat <<\'EOF\'\ngit commit -n\nEOF\n)"',
   "cat > notes.md <<'EOF'\ngit commit --no-verify\nEOF",
+  'git commit -m "$(cat <<\'EOF\'\nfix "foo -n bar" (and `x -n`)\nEOF\n)"',
+  'git commit -m "$(printf "a -n b")"',
+  'git commit -m "costs $5 (or $((1 + 2)))"',
+  'git config core.hooksPath',
+  'git config --get core.hooksPath',
+  'git config get core.hooksPath',
+  'git config user.name x',
+  'grep GIT_CONFIG_KEY_0=core.hooksPath notes.md',
   'git log -n 5',
   'git status # git commit -n',
   "it's an unclosed quote"

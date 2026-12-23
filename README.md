@@ -376,7 +376,9 @@ installer prints.
 | Email addresses, home folder paths, internal hosts, blocklist terms | Added lines, and the names of new files |
 
 Findings show the file, line and rule, never the value. If the scan can't finish, the commit is
-blocked. Binary files are not checked for private information, and are listed when that happens.
+blocked. In files gitleaks normally skips, such as lockfiles and `.svg`, every rule applies except
+`generic-api-key`, which mistakes hashes for keys. In a merge, only lines that are in neither parent
+count. Binary files are not checked for private information, and are listed when that happens.
 To check a commit message or PR text:
 
 ```bash
@@ -398,8 +400,8 @@ version, so each exception shows up in the diff:
 `rule` is the name shown in the finding. `value` only works for `email`, `home-path` and
 `internal-host`, because this file is public.
 
-With the plugin enabled, Claude Code also refuses `git commit --no-verify` and `-n`. To turn that
-off, add `pre:bash:no-verify-block` to `STAKSMITH_DISABLED_HOOKS`.
+With the plugin enabled, Claude Code also refuses `git commit --no-verify` and `-n`, and commands
+that change `core.hooksPath`. To turn that off, add `pre:bash:no-verify-block` to `STAKSMITH_DISABLED_HOOKS`.
 
 ---
 

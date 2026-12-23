@@ -28,6 +28,7 @@ const { findPrivate, loadBlocklist } = require('./private-info');
 const ALLOWLIST = '.commit-scan.json';
 const PRIVATE_RULES = ['email', 'home-path', 'internal-host'];
 const LEAKS_FOUND = 3;
+const GUESS_RULE = 'generic-api-key';
 const SUBMODULE = '160000';
 
 function git(args, { cwd, input } = {}) {
@@ -64,13 +65,13 @@ function readBlobs(shas, cwd) {
   });
 }
 
-/** Files the commit adds or changes, with their staged content and added line numbers. */
-function stagedFiles(cwd) {
+/** Files that differ between a commit (HEAD by default) and the index, with their added line numbers. */
+function changedFiles(cwd, commit = []) {
   // Explicit flags, because a user's git config can change this output, and --text
   // because a .gitattributes entry could otherwise hide a file's lines.
-  const base = ['diff', '--cached', '-M', '--no-ext-diff', '--no-textconv', '--no-color', '--submodule=short', '--ignore-submodules=none'];
-  const fields = git([...base, '--raw', '--no-abbrev', '-z'], { cwd }).toString('utf8').split('\0');
-  const sections = addedLines(git([...base, '-p', '-U0', '--inter-hunk-context=0', '--text'], { cwd }));
+  const base = ['diff', '--cached', '-M', '--no-ext-diff', '--no-textconv', '--no-color', '--no-relative', '--submodule=short', '--ignore-submodules=none'];
+  const fields = git([...base, '--raw', '--no-abbrev', '-z', ...commit], { cwd }).toString('utf8').split('\0');
+  const sections = addedLines(git([...base, '-p', '-U0', '--inter-hunk-context=0', '--text', ...commit], { cwd }));
 
   const files = [];
   let section = 0;
@@ -86,6 +87,28 @@ function stagedFiles(cwd) {
     if (kind !== 'D' && mode !== SUBMODULE) files.push({ path: file, sha, added, isNewPath: 'ARC'.includes(kind) });
   }
   if (section !== sections.length || files.some(file => !file.added)) throw new Error('could not match the staged files to their changes');
+  return files;
+}
+
+/** The other sides of a merge that is being committed. */
+function mergeHeads(cwd) {
+  const file = path.resolve(cwd, git(['rev-parse', '--git-path', 'MERGE_HEAD'], { cwd }).toString('utf8').replace(/\r?\n$/, ''));
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+}
+
+/**
+ * Files the commit adds or changes, with their staged content and added line
+ * numbers. In a merge, only what is new compared with every parent counts.
+ */
+function stagedFiles(cwd) {
+  let files = changedFiles(cwd);
+  for (const parent of mergeHeads(cwd)) {
+    const other = new Map(changedFiles(cwd, [parent]).map(file => [file.path, file]));
+    files = files.filter(file => other.has(file.path)).map(file => {
+      const { added, isNewPath } = other.get(file.path);
+      return { ...file, added: new Set([...file.added].filter(line => added.has(line))), isNewPath: file.isNewPath && isNewPath };
+    });
+  }
 
   const blobs = readBlobs(files.map(file => file.sha), cwd);
   return files.map((file, i) => ({ ...file, content: blobs[i] }));
@@ -127,17 +150,23 @@ function isAllowed(finding, allowlist) {
 /**
  * Run gitleaks over copies of the files. Scanning the repo itself would let an
  * unstaged .gitleaks.toml or an inline `gitleaks:allow` comment turn rules off.
+ *
+ * Each file is copied twice. Some rules need the real name, but gitleaks also
+ * skips many names without saying so, such as lockfiles and .svg, so the second
+ * copy has a plain one. There its generic rule is left out, because it mistakes
+ * the hashes in files like go.sum for keys.
  */
 function findSecrets(files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'commit-scan-'));
   try {
     const source = path.join(root, 'files');
-    fs.mkdirSync(source);
+    fs.mkdirSync(path.join(source, 'plain'), { recursive: true });
     files.forEach((file, i) => {
       // One folder each, as names that differ only in case would collide on macOS.
-      const copy = path.join(source, String(i), file.path);
+      const copy = path.join(source, 'named', String(i), file.path);
       fs.mkdirSync(path.dirname(copy), { recursive: true });
       fs.writeFileSync(copy, file.content, { mode: 0o600 });
+      fs.writeFileSync(path.join(source, 'plain', `${i}.txt`), file.content, { mode: 0o600 });
     });
     const config = path.join(root, 'config.toml');
     const report = path.join(root, 'report.json');
@@ -154,7 +183,11 @@ function findSecrets(files) {
     if (result.stderr.trim()) throw new Error(`gitleaks reported a problem: ${result.stderr.trim()}`);
     const leaks = JSON.parse(fs.readFileSync(report, 'utf8'));
     if (result.status === LEAKS_FOUND && leaks.length === 0) throw new Error('gitleaks found secrets but did not report them');
-    return leaks.map(leak => ({ file: files[Number(leak.File.split(/[\\/]/)[0])], start: leak.StartLine, end: leak.EndLine, rule: leak.RuleID }));
+    return leaks.flatMap(leak => {
+      const [copy, index] = path.normalize(leak.File).split(path.sep);
+      if (copy === 'plain' && leak.RuleID === GUESS_RULE) return [];
+      return [{ file: files[parseInt(index, 10)], start: leak.StartLine, end: leak.EndLine, rule: leak.RuleID }];
+    });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

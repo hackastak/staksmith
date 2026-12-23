@@ -20,7 +20,7 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"pre:bash:no-verify-block\" \"scripts/hooks/pre-bash-no-verify-block.js\" \"minimal,standard,strict\""
           }
         ],
-        "description": "Block git commit commands that skip the pre-commit hook (--no-verify, -n)"
+        "description": "Block commands that skip the pre-commit hook (--no-verify, -n, core.hooksPath)"
       },
       {
         "matcher": "Bash",

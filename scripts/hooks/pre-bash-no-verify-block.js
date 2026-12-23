@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Blocks `git commit` commands that skip the pre-commit hook: --no-verify, -n,
- * or a core.hooksPath override. It stops an agent from taking the shortcut, but
+ * Blocks commands that skip the pre-commit hook: `git commit` with --no-verify,
+ * -n or a core.hooksPath override, and changes to core.hooksPath itself. It stops an agent from taking the shortcut, but
  * it is not a sandbox: a script that runs git itself is not seen.
  */
 
@@ -17,63 +17,114 @@ const COMMIT_VALUE_OPTIONS = new Set([
 ]);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
 
-/** Split a script into commands, each a list of unquoted words. Skips comments and heredoc bodies. */
+/**
+ * Split a script into commands, each a list of unquoted words. Commands inside
+ * $(...) and backticks are listed too, and leave nothing in the word around them.
+ * Skips comments and heredoc bodies.
+ */
 function parseCommands(script) {
-  const commands = [[]];
-  const heredocs = [];
-  let word = null;
-  const endWord = () => {
-    if (word !== null) commands[commands.length - 1].push(word);
-    word = null;
-  };
-  const endCommand = () => {
-    endWord();
-    commands.push([]);
-  };
+  const commands = [];
+  let i = 0;
 
-  for (let i = 0; i < script.length; i++) {
-    const ch = script[i];
-    if (ch === '\\') {
-      i++;
-      if (script[i] !== '\n') word = (word ?? '') + (script[i] ?? '');
-    } else if (ch === "'") {
-      const end = script.indexOf("'", i + 1);
-      word = (word ?? '') + script.slice(i + 1, end === -1 ? undefined : end);
-      i = end === -1 ? script.length : end;
-    } else if (ch === '"') {
-      word = word ?? '';
-      for (i++; i < script.length && script[i] !== '"'; i++) {
-        if (script[i] === '\\' && /["\\$`\n]/.test(script[i + 1] ?? '')) i++;
-        word += script[i];
+  /** Skip $((...)), leaving `i` on its last character. False if this is not arithmetic. */
+  function skipArithmetic() {
+    let depth = 0;
+    for (let j = i + 1; j < script.length; j++) {
+      if (script[j] === '(') depth++;
+      else if (script[j] === ')' && --depth === 0) {
+        if (script[j - 1] !== ')') return false;
+        i = j;
+        return true;
       }
-    } else if (ch === '#' && word === null) {
-      const end = script.indexOf('\n', i);
-      i = end === -1 ? script.length : end - 1;
-    } else if (script.startsWith('<<<', i)) {
-      endWord();
-      i += 2;
-    } else if (script.startsWith('<<', i)) {
-      const heredoc = /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([^\s;&|<>()]+))/.exec(script.slice(i));
-      endWord();
-      if (heredoc) {
-        heredocs.push({ tabs: heredoc[1] === '-', end: heredoc[2] ?? heredoc[3] ?? heredoc[4] });
-        i += heredoc[0].length - 1;
-      } else i++;
-    } else if (ch === '\n') {
-      endCommand();
-      for (const { tabs, end } of heredocs.splice(0)) {
-        for (let done = false; !done && i < script.length; ) {
-          const next = script.indexOf('\n', i + 1);
-          const line = script.slice(i + 1, next === -1 ? undefined : next);
-          done = (tabs ? line.replace(/^\t+/, '') : line) === end;
-          i = next === -1 ? script.length : next;
-        }
-      }
-    } else if (/[;&|()`]/.test(ch)) endCommand();
-    else if (/\s/.test(ch)) endWord();
-    else word = (word ?? '') + ch;
+    }
+    return false;
   }
-  endWord();
+
+  /** Read a substitution that starts at `i`, if there is one, leaving `i` on its last character. */
+  function readSubstitution() {
+    if (script[i] === '`') {
+      i++;
+      readList('`');
+      return true;
+    }
+    if (!script.startsWith('$(', i)) return false;
+    if (script.startsWith('$((', i) && skipArithmetic()) return true;
+    i += 2;
+    readList(')');
+    return true;
+  }
+
+  /** Read commands up to `closer`, or to the end of the script. */
+  function readList(closer) {
+    const heredocs = [];
+    let words = [];
+    let word = null;
+    let depth = 0;
+    commands.push(words);
+    const endWord = () => {
+      if (word !== null) words.push(word);
+      word = null;
+    };
+    const endCommand = () => {
+      endWord();
+      words = [];
+      commands.push(words);
+    };
+
+    for (; i < script.length; i++) {
+      const ch = script[i];
+      if (ch === closer && depth === 0) break;
+      if (ch === '\\') {
+        i++;
+        if (script[i] !== '\n') word = (word ?? '') + (script[i] ?? '');
+      } else if (ch === "'") {
+        const end = script.indexOf("'", i + 1);
+        word = (word ?? '') + script.slice(i + 1, end === -1 ? undefined : end);
+        i = end === -1 ? script.length : end;
+      } else if (ch === '"') {
+        word = word ?? '';
+        for (i++; i < script.length && script[i] !== '"'; i++) {
+          if (readSubstitution()) continue;
+          if (script[i] === '\\' && /["\\$`\n]/.test(script[i + 1] ?? '')) i++;
+          word += script[i];
+        }
+      } else if (ch === '`' || ch === '$') {
+        word = word ?? '';
+        if (!readSubstitution()) word += ch;
+      } else if (ch === '#' && word === null) {
+        const end = script.indexOf('\n', i);
+        i = end === -1 ? script.length : end - 1;
+      } else if (script.startsWith('<<<', i)) {
+        endWord();
+        i += 2;
+      } else if (script.startsWith('<<', i)) {
+        const heredoc = /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([^\s;&|<>()]+))/.exec(script.slice(i));
+        endWord();
+        if (heredoc) {
+          heredocs.push({ tabs: heredoc[1] === '-', end: heredoc[2] ?? heredoc[3] ?? heredoc[4] });
+          i += heredoc[0].length - 1;
+        } else i++;
+      } else if (ch === '\n') {
+        endCommand();
+        for (const { tabs, end } of heredocs.splice(0)) {
+          for (let done = false; !done && i < script.length; ) {
+            const next = script.indexOf('\n', i + 1);
+            const line = script.slice(i + 1, next === -1 ? undefined : next);
+            done = (tabs ? line.replace(/^\t+/, '') : line) === end;
+            i = next === -1 ? script.length : next;
+          }
+        }
+      } else if (/[;&|()]/.test(ch)) {
+        if (ch === '(') depth++;
+        else if (ch === ')' && depth > 0) depth--;
+        endCommand();
+      } else if (/\s/.test(ch)) endWord();
+      else word = (word ?? '') + ch;
+    }
+    endWord();
+  }
+
+  readList(null);
   return commands;
 }
 
@@ -99,8 +150,27 @@ function skipsHook(args) {
   return false;
 }
 
+const HOOKS_PATH = /^core\.hookspath\b/i;
+
+/** True if these `git config` arguments change core.hooksPath, rather than read it. */
+function changesHooksPath(args) {
+  const key = args.findIndex(arg => HOOKS_PATH.test(arg));
+  if (key === -1) return false;
+  const before = args.slice(0, key);
+  if (before.some(arg => /^(?:--get.*|get)$/.test(arg))) return false;
+  return args.length > key + 1 || before.some(arg => /^(?:--unset.*|--add|--replace-all|set|unset)$/.test(arg));
+}
+
+/** True if the command sets core.hooksPath through git's environment variables. */
+function setsHooksPathInEnv(words) {
+  const isPrefix = word => /^(?:\w+=|-)/.test(word) || ['env', 'export'].includes(path.basename(word));
+  const end = words.findIndex(word => !isPrefix(word));
+  return words.slice(0, end === -1 ? undefined : end).some(word =>
+    /^GIT_CONFIG_KEY_\d+=core\.hookspath$/i.test(word) || /^GIT_CONFIG_PARAMETERS=.*core\.hookspath/is.test(word));
+}
+
 function bypassesHook(script) {
-  return parseCommands(script).some(words => words.some((word, start) => {
+  return parseCommands(script).some(words => setsHooksPathInEnv(words) || words.some((word, start) => {
     const name = path.basename(word);
     if (SHELLS.has(name)) {
       const flag = words.findIndex((arg, i) => i > start && /^-[a-z]*c$/.test(arg));
@@ -110,11 +180,13 @@ function bypassesHook(script) {
     let i = start + 1;
     let overridesPath = false;
     for (; i < words.length && words[i].startsWith('-'); i++) {
-      if (!GIT_VALUE_OPTIONS.has(words[i])) continue;
-      i++;
-      if (/^core\.hookspath\b/i.test(words[i] ?? '')) overridesPath = true;
+      const inline = /^--config-env=(.*)$/s.exec(words[i]);
+      const value = inline ? inline[1] : GIT_VALUE_OPTIONS.has(words[i]) ? words[++i] : '';
+      if (HOOKS_PATH.test(value ?? '')) overridesPath = true;
     }
-    return words[i] === 'commit' && (overridesPath || skipsHook(words.slice(i + 1)));
+    const args = words.slice(i + 1);
+    if (words[i] === 'config') return changesHooksPath(args);
+    return words[i] === 'commit' && (overridesPath || skipsHook(args));
   }));
 }
 
@@ -131,8 +203,8 @@ process.stdin.on('end', () => {
     // Not a tool call this hook understands, so pass it through.
   }
   if (bypassesHook(command)) {
-    console.error('[Hook] BLOCKED: this git commit skips the pre-commit hook, which scans for secrets.');
-    console.error('[Hook] Commit without --no-verify, -n or a core.hooksPath override. If the hook fails, fix what it reports or ask the user.');
+    console.error('[Hook] BLOCKED: this command skips or turns off the pre-commit hook, which may scan for secrets.');
+    console.error('[Hook] Commit without --no-verify or -n, and leave core.hooksPath as it is. If the hook fails, fix what it reports or ask the user.');
     process.exitCode = 2;
     return;
   }

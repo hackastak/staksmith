@@ -17,13 +17,15 @@ const SAFE_HOST = /(?:^|\.)(?:docker\.internal|google\.internal|cluster\.local)$
 
 const RULES = [
   {
+    // The lookbehind keeps a long run of letters from taking quadratic time.
     rule: 'email',
-    pattern: /[a-z0-9._%+-]+@(?:[a-z0-9-]+\.)+[a-z]{2,}/gi,
+    pattern: /(?<![a-z0-9._%+-])[a-z0-9._%+-]+@(?:[a-z0-9-]+\.)+[a-z]{2,}/gi,
     keep: match => !SAFE_EMAIL.test(match[0])
   },
   {
+    // It may also directly follow a compiler flag (-I) or an escape such as \n.
     rule: 'home-path',
-    pattern: /(?<![\w.-])(?:\/(?:Users|home)\/|\\{1,2}Users\\{1,2})([\p{L}\p{N}_][\p{L}\p{N}._-]*)/gu,
+    pattern: /(?:(?<![\w.-])|(?<=(?<![\w-])-[A-Za-z])|(?<=\\[abfnrtv0]))(?:\/(?:Users|home)\/|\\{1,2}Users\\{1,2})([\p{L}\p{N}_][\p{L}\p{N}._-]*)/gu,
     keep: match => !PLACEHOLDER_USER.test(match[1])
   },
   {
