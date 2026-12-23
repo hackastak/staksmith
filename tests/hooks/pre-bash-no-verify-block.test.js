@@ -48,7 +48,15 @@ const BLOCKED = [
   'git config set core.hooksPath /dev/null',
   'git config --unset core.hooksPath',
   'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x',
-  'export GIT_CONFIG_KEY_0=core.hooksPath'
+  'export GIT_CONFIG_KEY_0=core.hooksPath',
+  'git config core.hooksPath 2>/dev/null /tmp/hooks',
+  'git config core.hooksPath /tmp/hooks > /dev/null 2>&1',
+  'git commit -m x >log -n',
+  'git commit -m x 2>&1 -n',
+  'git commit -m x &>> log -n',
+  'git commit -m "2">log -n',
+  'diff <(git commit -n) a.txt',
+  'echo x >\ngit commit -n'
 ];
 
 const ALLOWED = [
@@ -68,6 +76,11 @@ const ALLOWED = [
   'git config core.hooksPath',
   'git config --get core.hooksPath',
   'git config get core.hooksPath',
+  'git config core.hooksPath 2>/dev/null',
+  'git config core.hooksPath > out.txt',
+  'git config --local core.hooksPath >/dev/null 2>&1 || echo unset',
+  'git config core.hooksPath &>/dev/null',
+  'git commit -m x > -n',
   'git config user.name x',
   'grep GIT_CONFIG_KEY_0=core.hooksPath notes.md',
   'git log -n 5',

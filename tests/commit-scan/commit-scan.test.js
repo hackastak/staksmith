@@ -398,6 +398,14 @@ else {
     assertBlocked(commit(), ...names.map(name => `${name}:2  github-pat`), `${names.length} findings.`);
   });
 
+  test('real gitleaks: a token is found in files it skips by their first bytes', () => {
+    const { write, stage, commit } = makeRepo({ PATH });
+    const headers = { 'a.db': 'SQLite format 3\0', 'a.pdf': '%PDF-1.4', 'a.rtf': '{\\rtf1', 'a.zip': 'PK\x03\x04' };
+    for (const [name, header] of Object.entries(headers)) write(name, `${header}\nconst t = "${token}";\n`);
+    stage('a.txt', 'clean\n');
+    assertBlocked(commit(), ...Object.keys(headers).map(name => `${name}:2  github-pat`), '4 findings.');
+  });
+
   test('real gitleaks: hashes in go.sum are not secrets', () => {
     const { stage, commit } = makeRepo({ PATH });
     const hash = Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 73 + 41) % 256)).toString('base64');

@@ -20,7 +20,7 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
 /**
  * Split a script into commands, each a list of unquoted words. Commands inside
  * $(...) and backticks are listed too, and leave nothing in the word around them.
- * Skips comments and heredoc bodies.
+ * Skips comments, redirects and heredoc bodies.
  */
 function parseCommands(script) {
   const commands = [];
@@ -60,13 +60,17 @@ function parseCommands(script) {
     let words = [];
     let word = null;
     let depth = 0;
+    let isTarget = false; // The next word is where a redirect points, not an argument.
     commands.push(words);
     const endWord = () => {
-      if (word !== null) words.push(word);
+      if (word === null) return;
+      if (!isTarget) words.push(word);
+      isTarget = false;
       word = null;
     };
     const endCommand = () => {
       endWord();
+      isTarget = false;
       words = [];
       commands.push(words);
     };
@@ -96,6 +100,7 @@ function parseCommands(script) {
         i = end === -1 ? script.length : end - 1;
       } else if (script.startsWith('<<<', i)) {
         endWord();
+        isTarget = true;
         i += 2;
       } else if (script.startsWith('<<', i)) {
         const heredoc = /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([^\s;&|<>()]+))/.exec(script.slice(i));
@@ -104,6 +109,13 @@ function parseCommands(script) {
           heredocs.push({ tabs: heredoc[1] === '-', end: heredoc[2] ?? heredoc[3] ?? heredoc[4] });
           i += heredoc[0].length - 1;
         } else i++;
+      } else if (/[<>]/.test(ch) || script.startsWith('&>', i)) {
+        // Digits right before it are a file descriptor, as in 2>file.
+        if (/^\d+$/.test(word ?? '') && /\d/.test(script[i - 1])) word = null;
+        endWord();
+        i += /^(?:&>>?|>>|>\||>&|<&|<>|[<>])/.exec(script.slice(i, i + 3))[0].length - 1;
+        // <(...) and >(...) hold commands, which are read like any other.
+        isTarget = script[i + 1] !== '(';
       } else if (ch === '\n') {
         endCommand();
         for (const { tabs, end } of heredocs.splice(0)) {

@@ -152,9 +152,10 @@ function isAllowed(finding, allowlist) {
  * unstaged .gitleaks.toml or an inline `gitleaks:allow` comment turn rules off.
  *
  * Each file is copied twice. Some rules need the real name, but gitleaks also
- * skips many names without saying so, such as lockfiles and .svg, so the second
- * copy has a plain one. There its generic rule is left out, because it mistakes
- * the hashes in files like go.sum for keys.
+ * skips many files without saying so. It goes by name, such as lockfiles and
+ * .svg, and by first bytes, such as SQLite and PDF. So the second copy has a
+ * plain name and starts with an empty line. There its generic rule is left out,
+ * because it mistakes the hashes in files like go.sum for keys.
  */
 function findSecrets(files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'commit-scan-'));
@@ -166,7 +167,7 @@ function findSecrets(files) {
       const copy = path.join(source, 'named', String(i), file.path);
       fs.mkdirSync(path.dirname(copy), { recursive: true });
       fs.writeFileSync(copy, file.content, { mode: 0o600 });
-      fs.writeFileSync(path.join(source, 'plain', `${i}.txt`), file.content, { mode: 0o600 });
+      fs.writeFileSync(path.join(source, 'plain', `${i}.txt`), Buffer.concat([Buffer.from('\n'), file.content]), { mode: 0o600 });
     });
     const config = path.join(root, 'config.toml');
     const report = path.join(root, 'report.json');
@@ -186,7 +187,8 @@ function findSecrets(files) {
     return leaks.flatMap(leak => {
       const [copy, index] = path.normalize(leak.File).split(path.sep);
       if (copy === 'plain' && leak.RuleID === GUESS_RULE) return [];
-      return [{ file: files[parseInt(index, 10)], start: leak.StartLine, end: leak.EndLine, rule: leak.RuleID }];
+      const shift = copy === 'plain' ? 1 : 0; // The empty line at the start.
+      return [{ file: files[parseInt(index, 10)], start: leak.StartLine - shift, end: leak.EndLine - shift, rule: leak.RuleID }];
     });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

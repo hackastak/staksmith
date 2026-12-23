@@ -378,7 +378,8 @@ installer prints.
 Findings show the file, line and rule, never the value. If the scan can't finish, the commit is
 blocked. In files gitleaks normally skips, such as lockfiles and `.svg`, every rule applies except
 `generic-api-key`, which mistakes hashes for keys. In a merge, only lines that are in neither parent
-count. Binary files are not checked for private information, and are listed when that happens.
+count. Binary files are not checked for private information, and are listed when that happens. Secrets
+inside compressed or UTF-16 content are not found.
 To check a commit message or PR text:
 
 ```bash
