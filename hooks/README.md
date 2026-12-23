@@ -21,6 +21,7 @@ User request → Claude picks a tool → PreToolUse hook runs → Tool executes 
 | Hook | Matcher | Behavior | Exit Code |
 |------|---------|----------|-----------|
 | **Dev server blocker** | `Bash` | Blocks `npm run dev` etc. outside tmux — ensures log access | 2 (blocks) |
+| **Commit bypass blocker** | `Bash` | Blocks `git commit` with `--no-verify`, `-n` or a `core.hooksPath` override, so an agent can't skip the pre-commit hook | 2 (blocks) |
 | **Tmux reminder** | `Bash` | Suggests tmux for long-running commands (npm test, cargo build, docker) | 0 (warns) |
 | **Git push reminder** | `Bash` | Reminds to review changes before `git push` | 0 (warns) |
 | **Doc file warning** | `Write` | Warns about non-standard `.md`/`.txt` files (allows README, CLAUDE, CONTRIBUTING, CHANGELOG, LICENSE, SKILL, docs/, skills/); cross-platform path handling | 0 (warns) |

@@ -17,6 +17,16 @@
         "hooks": [
           {
             "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"pre:bash:no-verify-block\" \"scripts/hooks/pre-bash-no-verify-block.js\" \"minimal,standard,strict\""
+          }
+        ],
+        "description": "Block git commit commands that skip the pre-commit hook (--no-verify, -n)"
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"pre:bash:tmux-reminder\" \"scripts/hooks/pre-bash-tmux-reminder.js\" \"strict\""
           }
         ],

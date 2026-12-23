@@ -64,6 +64,7 @@
     "rules/",
     "schemas/",
     "scripts/ci/",
+    "scripts/commit-scan/",
     "scripts/staksmith.js",
     "scripts/log-decision.js",
     "scripts/hooks/",

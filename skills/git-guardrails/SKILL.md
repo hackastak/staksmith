@@ -17,6 +17,8 @@ Native `permissions.deny` matches on command **prefixes**. This hook greps **sub
 
 It's also distinct from the reminder hook Staksmith already ships (`pre-bash-git-push-reminder.js`), which *warns* before a push. This one **blocks**.
 
+The plugin separately blocks `git commit --no-verify` by default (`pre-bash-no-verify-block.js`). That one parses the command, because a substring match on `-n` would also hit `grep -n`.
+
 ## What gets blocked
 
 The default list in [scripts/block-dangerous-git.sh](scripts/block-dangerous-git.sh):

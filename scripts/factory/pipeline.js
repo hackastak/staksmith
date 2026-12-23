@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
+const { matchesGlob } = require('../lib/match-glob');
 const { runAgent } = require('./agent');
 const { lintCommitMessage, lintPullRequest } = require('./lint-message');
 const { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, hasInvisible, hiddenWords, reviewPrompt, withoutComments } = require('./prompts');
@@ -81,19 +82,6 @@ function fetchIssue(repo, number, env = process.env) {
     throw new Error(`issue #${number} has no acceptance criteria to review against, add a list under an "Acceptance criteria" heading`);
   }
   return issue;
-}
-
-/**
- * Match a path against `*` and `**`. Unlike path.matchesGlob it includes
- * dotfiles, ignores case as macOS does, and works on Node 18.
- */
-function matchesGlob(file, glob) {
-  const source = glob.replace(/\*\*\/|\*\*|\*|[.+?^${}()|[\]\\]/g, token => {
-    if (token === '**/') return '(?:.*/)?';
-    if (token === '**') return '.*';
-    return token === '*' ? '[^/]*' : `\\${token}`;
-  });
-  return new RegExp(`^${source}$`, 'is').test(file);
 }
 
 /** Changes a job may not make: CI and gate config, any test that already exists, and nested repos. */
