@@ -341,6 +341,69 @@ Install is idempotent and never overwrites a `statusLine` you configured yoursel
 gauge use the same 8-cell bar: green under 60, yellow from 60, red at the compact budget (context)
 or at 80 (7-day). The 7-day gauge is omitted when the payload has no weekly limit.
 
+### Commit Scan
+
+A `pre-commit` hook that blocks a commit when the staged changes contain secrets or private
+information. It needs [gitleaks](https://github.com/gitleaks/gitleaks#installing), and macOS or
+Linux (or Git Bash on Windows).
+
+**1. Create your blocklist** at `~/.config/staksmith/commit-blocklist.txt`, with one term per line
+that should never appear in a public repo, such as an employer, client or project name:
+
+```text
+# Matches whole words in any case, joined by spaces, dashes, underscores or nothing
+Acme Corp
+# A * at the start or end also matches inside longer words, such as BluebirdClient
+bluebird*
+```
+
+Keep this file out of every repo. The scan never prints its contents. An empty or non-existent
+blocklist blocks every commit.
+
+**2. Install the hook** in each repo, from a clone of staksmith that stays where it is:
+
+```bash
+node scripts/commit-scan/install.js ~/code/my-repo
+```
+
+An existing `pre-commit` hook keeps working: it moves to `pre-commit.local` and runs first. A repo
+that sets `core.hooksPath`, as Husky does, needs one line added to its own hook instead, which the
+installer prints.
+
+| Checked | Scope |
+|---|---|
+| Secrets, using the default gitleaks rules | Added lines |
+| Email addresses, home folder paths, internal hosts, blocklist terms | Added lines, and the names of new files |
+
+Findings show the file, line and rule, never the value. If the scan can't finish, the commit is
+blocked. In files gitleaks normally skips, such as lockfiles and `.svg`, every rule applies except
+`generic-api-key`, which mistakes hashes for keys. In a merge, only lines that are in neither parent
+count. Binary files are not checked for private information, and are listed when that happens. Secrets
+inside compressed or UTF-16 content are not found.
+To check a commit message or PR text:
+
+```bash
+node scripts/commit-scan/scan.js text message.txt   # or - for stdin
+```
+
+**False positives** go in `.commit-scan.json` at the root of the repo. The scan reads the staged
+version, so each exception shows up in the diff:
+
+```json
+{
+  "allow": [
+    { "rule": "email", "value": "*@users.noreply.github.com", "reason": "GitHub's own private addresses" },
+    { "rule": "generic-api-key", "path": "tests/fixtures/**", "reason": "fake keys" }
+  ]
+}
+```
+
+`rule` is the name shown in the finding. `value` only works for `email`, `home-path` and
+`internal-host`, because this file is public.
+
+With the plugin enabled, Claude Code also refuses `git commit --no-verify` and `-n`, and commands
+that change `core.hooksPath`. To turn that off, add `pre:bash:no-verify-block` to `STAKSMITH_DISABLED_HOOKS`.
+
 ---
 
 ## 📋 Requirements
