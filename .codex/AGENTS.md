@@ -15,7 +15,7 @@ This supplements the root `AGENTS.md` with Codex-specific guidance.
 
 Skills are auto-loaded from `.agents/skills/`. Each skill contains:
 - `SKILL.md` — Detailed instructions and workflow
-- `agents/openai.yaml` — Codex interface metadata
+- `agents/openai.yaml` — Codex interface metadata (most skills)
 
 Available skills:
 - tdd-workflow — Test-driven development with 80%+ coverage
@@ -34,6 +34,10 @@ Available skills:
 - claude-api — Anthropic Claude API patterns and SDKs
 - fal-ai-media — AI image/video/audio generation via fal.ai
 - dmux-workflows — Multi-agent orchestration with dmux
+- documentation-lookup — Current library docs via Context7
+- mcp-server-patterns — Build MCP servers with the Node/TypeScript SDK
+- video-editing — AI-assisted video editing workflows
+- staksmith — Guidance for working in this repository
 
 ## MCP Servers
 

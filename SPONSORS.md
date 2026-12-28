@@ -33,8 +33,6 @@ Your sponsorship helps:
 
 Use these proof points in sponsor conversations:
 
-- Live npm install/download metrics for `staksmith`
-- GitHub App distribution via Marketplace installs
 - Public adoption signals: stars, forks, contributors, release cadence
 - Cross-harness support: Claude Code, Cursor, OpenCode, Codex app/CLI
 
@@ -53,7 +51,3 @@ See [`docs/business/metrics-and-sponsorship.md`](docs/business/metrics-and-spons
 | Enterprise | $2K/mo | Unlimited seats, custom tools |
 
 [**Become a Sponsor →**](https://github.com/sponsors/hackastak)
-
----
-
-*Updated automatically. Last sync: February 2026*

@@ -9,7 +9,13 @@ This is a **Claude Code plugin** - a collection of production-ready agents, skil
 ## Running Tests
 
 ```bash
-# Run all tests
+# Full check: validators, command parity, catalog, then all tests
+npm test
+
+# Lint (ESLint + markdownlint)
+npm run lint
+
+# Tests only
 node tests/run-all.js
 
 # Run individual test files
@@ -28,7 +34,8 @@ The project is organized into several core components:
 - **hooks/** - Trigger-based automations (session persistence, pre/post-tool hooks)
 - **rules/** - Always-follow guidelines (security, coding style, testing requirements)
 - **mcp-configs/** - MCP server configurations for external integrations
-- **scripts/** - Cross-platform Node.js utilities for hooks and setup
+- **manifests/**, **schemas/** - Selective-install profiles and modules, and the JSON Schemas that validate them
+- **scripts/** - Cross-platform Node.js utilities for hooks and setup, plus the commit scan, status line, and factory runner
 - **tests/** - Test suite for scripts and utilities
 
 ## Key Commands
@@ -36,7 +43,7 @@ The project is organized into several core components:
 - `/tdd` - Test-driven development workflow
 - `/plan` - Implementation planning
 - `/e2e` - Generate and run E2E tests
-- `/code-review` - Quality review
+- `/code-review` - Review the whole branch (`/review-changes` for the uncommitted diff)
 - `/build-fix` - Fix build errors
 - `/learn` - Extract patterns from sessions
 - `/skill-create` - Generate skills from git history
@@ -47,6 +54,8 @@ The project is organized into several core components:
 - Cross-platform: Windows, macOS, Linux support via Node.js scripts
 - Agent format: Markdown with YAML frontmatter (name, description, tools, model)
 - Skill format: Markdown with clear sections for when to use, how it works, examples
+- After adding or renaming a skill: `npm run generate:commands`, then `node scripts/ci/skills-catalog.js` to refresh `SKILLS.md`. Update `CUSTOM_SKILLS.md` by hand for `origin: Hackastak` skills
+- User-visible changes go under `Unreleased` in `CHANGELOG.md`
 - Hook format: JSON with matcher conditions and command/notification hooks
 
 ## Contributing

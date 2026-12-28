@@ -71,7 +71,7 @@ Switch models mid-session:
 
 ### Strategic compaction
 
-The `strategic-compact` skill (in `skills/strategic-compact/`) suggests `/compact` at logical intervals rather than relying on auto-compaction, which can trigger mid-task. See the skill's README for hook setup instructions.
+The `strategic-compact` skill (in `skills/strategic-compact/`) suggests `/compact` at logical intervals rather than relying on auto-compaction, which can trigger mid-task. The plugin registers the hook for you; for a manual install, see Hook Setup in the skill's `SKILL.md`.
 
 **When to compact:**
 - After exploration, before implementation
@@ -98,7 +98,7 @@ Tips:
 - Run `/mcp` to see active servers and their context cost
 - Prefer CLI tools when available (`gh` instead of GitHub MCP, `aws` instead of AWS MCP)
 - Use `disabledMcpServers` in project config to disable servers per-project
-- The `memory` MCP server is configured by default but not used by any skill, agent, or hook — consider disabling it
+- The `memory` MCP server is included in `mcp-configs/mcp-servers.json` but not used by any skill, agent, or hook — consider disabling it
 
 ---
 

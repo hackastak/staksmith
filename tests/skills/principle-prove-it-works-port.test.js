@@ -55,7 +55,7 @@ test('folds the real-artifact and citation rules into the completion rule', () =
   assert.match(content, /fabricated citation is fatal/);
   assert.match(content, /file:line/);
   assert.match(content, /Script the check when you will repeat it/);
-  assert.match(content, /show-me-your-work` is not ported/);
+  assert.match(content, /show-me-your-work`[^\n]*It is optional\. Do not block on it/);
   assert.doesNotMatch(content, /poteto-mode|setup-pstack/);
 });
 

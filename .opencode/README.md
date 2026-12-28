@@ -1,25 +1,23 @@
 # OpenCode staksmith Plugin
 
 > ⚠️ This README is specific to OpenCode usage.  
-> If you installed staksmith via npm (e.g. `npm install opencode-staksmith`), refer to the root README instead.
+> For Claude Code, Cursor and Codex, see the [root README](../README.md).
 
 staksmith plugin for OpenCode - agents, commands, hooks, and skills.
 
 ## Installation
 
-## Installation Overview
-
 There are two ways to use staksmith:
 
-1. **npm package (recommended for most users)**  
-   Install via npm/bun/yarn and use the `staksmith-install` CLI to set up rules and agents.
+1. **Direct clone (works today)**  
+   Clone the repository and run OpenCode directly inside it. See Option 2.
 
-2. **Direct clone / plugin mode**  
-   Clone the repository and run OpenCode directly inside it.
+2. **npm package (not published yet)**  
+   Option 1 describes how it will work once the `staksmith` package is on npm.
 
 Choose the method that matches your workflow below.
 
-### Option 1: npm Package
+### Option 1: npm Package (not published yet)
 
 ```bash
 npm install staksmith
@@ -59,12 +57,13 @@ opencode
 
 ## Features
 
-### Agents (12)
+### Agents
 
 | Agent | Description |
 |-------|-------------|
+| build | Primary coding agent |
 | planner | Implementation planning |
-| architect | System design |
+| architect | Read-only architecture review |
 | code-reviewer | Code review |
 | security-reviewer | Security analysis |
 | tdd-guide | Test-driven development |
@@ -76,7 +75,9 @@ opencode
 | go-build-resolver | Go build errors |
 | database-reviewer | Database optimization |
 
-### Commands (31)
+### Commands
+
+Every skill has a same-named command, so any skill can be run on demand (see [`SKILLS.md`](../SKILLS.md)). These are the main workflow commands:
 
 | Command | Description |
 |---------|-------------|
@@ -99,6 +100,9 @@ opencode
 | `/go-review` | Go code review |
 | `/go-test` | Go TDD |
 | `/go-build` | Go build fix |
+| `/rust-review` | Rust code review |
+| `/rust-test` | Rust TDD |
+| `/rust-build` | Rust build fix |
 | `/skill-create` | Generate skills |
 | `/instinct-status` | View instincts |
 | `/instinct-import` | Import instincts |
@@ -119,8 +123,11 @@ opencode
 | Prettier | `file.edited` | Auto-format JS/TS |
 | TypeScript | `tool.execute.after` | Check for type errors |
 | console.log | `file.edited` | Warn about debug statements |
-| Notification | `session.idle` | Desktop notification |
-| Security | `tool.execute.before` | Check for secrets |
+| Notification | `session.idle` | Desktop notification (macOS) |
+| PR logger | `tool.execute.after` | Log the PR URL after `gh pr create` |
+| Doc file warning | `tool.execute.before` | Warn about non-standard `.md`/`.txt` files |
+| Push and long-command reminders | `tool.execute.before` | Review and background-run reminders (`strict` profile only) |
+| console.log audit | `session.idle` | Check the files edited in the session |
 
 ### Custom Tools
 
@@ -128,7 +135,10 @@ opencode
 |------|-------------|
 | run-tests | Run test suite with options |
 | check-coverage | Analyze test coverage |
-| security-audit | Security vulnerability scan |
+| security-audit | Dependency, secret, and common-issue scan |
+| format-code | Detect the formatter for a file and return its command |
+| lint-check | Detect the linter and return its command |
+| git-summary | Branch, status, recent commits, and diff stats |
 
 ## Hook Event Mapping
 
@@ -146,7 +156,7 @@ OpenCode has 20+ additional events not available in Claude Code.
 
 ### Hook Runtime Controls
 
-OpenCode plugin hooks honor the same runtime controls used by Claude Code/Cursor:
+OpenCode plugin hooks honor the same runtime controls used by Claude Code:
 
 ```bash
 export STAKSMITH_HOOK_PROFILE=standard
@@ -158,7 +168,7 @@ export STAKSMITH_DISABLED_HOOKS="pre:bash:tmux-reminder,post:edit:typecheck"
 
 ## Skills
 
-The default OpenCode config loads 11 curated staksmith skills via the `instructions` array:
+The default OpenCode config loads these staksmith skills via the `instructions` array:
 
 - coding-standards
 - backend-patterns
@@ -172,9 +182,7 @@ The default OpenCode config loads 11 curated staksmith skills via the `instructi
 - api-design
 - e2e-testing
 
-Additional specialized skills are shipped in `skills/` but not loaded by default to keep OpenCode sessions lean:
-
-- article-writing
+The other skills in `skills/` are not loaded by default, to keep sessions lean. Run one with its command, such as `/article-writing`.
 
 ## Configuration
 
@@ -190,8 +198,8 @@ Full configuration in `opencode.json`:
     "skills/tdd-workflow/SKILL.md",
     "skills/security-review/SKILL.md"
   ],
-  "agent": { /* 12 agents */ },
-  "command": { /* 24 commands */ }
+  "agent": { /* agent definitions */ },
+  "command": { /* command definitions */ }
 }
 ```
 

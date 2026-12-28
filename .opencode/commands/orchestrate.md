@@ -21,7 +21,7 @@ Orchestrate multiple specialized agents for this complex task: $ARGUMENTS
 | Agent | Specialty | Use For |
 |-------|-----------|---------|
 | planner | Implementation planning | Complex feature design |
-| architect | Architecture review | Fan-out review. Design is `/architect` |
+| architect | Architecture review | Fan-out review. Design is `/codebase-design` |
 | code-reviewer | Code quality | Review changes |
 | security-reviewer | Security analysis | Vulnerability detection |
 | tdd-guide | Test-driven dev | Feature implementation |

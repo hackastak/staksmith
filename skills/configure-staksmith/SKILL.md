@@ -83,17 +83,16 @@ If the user chooses niche or core + niche, continue to category selection below 
 
 ### 2b: Choose Skill Categories
 
-There are 6 selectable category groups below. The detailed confirmation lists that follow cover 39 skills across 7 categories, plus 1 standalone template. Use `AskUserQuestion` with `multiSelect: true`:
+Each option below maps to a confirmation list in 2c. These lists cover the commonly installed skills; `SKILLS.md` in the clone has the full catalog. Use `AskUserQuestion` with `multiSelect: true`:
 
 ```
 Question: "Which skill categories do you want to install?"
 Options:
-  - "Framework & Language" — "Django, Laravel, Spring Boot, Go, Python, Java, Frontend, Backend patterns"
-  - "Database" — "PostgreSQL, JPA/Hibernate patterns"
+  - "Framework & Language" — "Go, Python, Rust, C++, TypeScript, Frontend, Backend, API design, MCP servers"
+  - "Database" — "PostgreSQL patterns, schema and data migrations"
   - "Workflow & Quality" — "TDD, verification, learning, security review, compaction"
   - "Research & APIs" — "Deep research, Claude API patterns"
-  - "Media Generation" — "fal.ai image/video/audio alongside VideoDB"
-  - "Orchestration" — "dmux multi-agent workflows"
+  - "Business & Content" — "Long-form article writing"
   - "All skills" — "Install every available skill"
 ```
 
@@ -101,10 +100,11 @@ Options:
 
 For each selected category, print the full list of skills below and ask the user to confirm or deselect specific ones. If the list exceeds 4 items, print the list as text and use `AskUserQuestion` with an "Install all listed" option plus "Other" for the user to paste specific names.
 
-**Category: Framework & Language (17 skills)**
+**Category: Framework & Language**
 
 | Skill | Description |
 |-------|-------------|
+| `api-design` | REST resource naming, status codes, pagination, versioning, rate limits |
 | `backend-patterns` | Backend architecture, API design, server-side best practices for Node.js/Express/Next.js |
 | `coding-standards` | Universal coding standards for TypeScript, JavaScript, React, Node.js |
 | `frontend-patterns` | React, Next.js, state management, performance, UI patterns |
@@ -112,14 +112,20 @@ For each selected category, print the full list of skills below and ask the user
 | `golang-testing` | Go testing: table-driven tests, subtests, benchmarks, fuzzing |
 | `python-patterns` | Pythonic idioms, PEP 8, type hints, best practices |
 | `python-testing` | Python testing with pytest, TDD, fixtures, mocking, parametrization |
+| `rust-patterns` | Idiomatic Rust: ownership, error handling, traits, concurrency |
+| `rust-testing` | Rust testing: unit, integration, async, and property-based tests |
+| `cpp-coding-standards` | C++ Core Guidelines: modern, safe, idiomatic C++ |
+| `cpp-testing` | C++ testing with GoogleTest/CTest, sanitizers, coverage |
+| `mcp-server-patterns` | Build MCP servers with the Node/TypeScript SDK |
 
-**Category: Database (1 skill)**
+**Category: Database**
 
 | Skill | Description |
 |-------|-------------|
 | `postgres-patterns` | PostgreSQL query optimization, schema design, indexing, security |
+| `database-migrations` | Schema and data migrations, rollbacks, zero-downtime deploys |
 
-**Category: Workflow & Quality (7 skills)**
+**Category: Workflow & Quality**
 
 | Skill | Description |
 |-------|-------------|
@@ -131,13 +137,13 @@ For each selected category, print the full list of skills below and ask the user
 | `tdd-workflow` | Enforces TDD with 80%+ coverage: unit, integration, E2E |
 | `verification-loop` | Verification and quality loop patterns |
 
-**Category: Business & Content (1 skill)**
+**Category: Business & Content**
 
 | Skill | Description |
 |-------|-------------|
 | `article-writing` | Long-form writing in a supplied voice using notes, examples, or source docs |
 
-**Category: Research & APIs (2 skills)**
+**Category: Research & APIs**
 
 | Skill | Description |
 |-------|-------------|
@@ -168,7 +174,7 @@ Use `AskUserQuestion` with `multiSelect: true`:
 ```
 Question: "Which rule sets do you want to install?"
 Options:
-  - "Common rules (Recommended)" — "Language-agnostic principles: coding style, git workflow, testing, security, etc. (8 files)"
+  - "Common rules (Recommended)" — "Language-agnostic principles: coding style, git workflow, testing, security, etc. (9 files)"
   - "TypeScript/JavaScript" — "TS/JS patterns, hooks, testing with Playwright (5 files)"
   - "Python" — "Python patterns, pytest, black/ruff formatting (5 files)"
   - "Go" — "Go patterns, table-driven tests, gofmt/staticcheck (5 files)"
@@ -176,13 +182,13 @@ Options:
 
 Execute installation:
 ```bash
-# Common rules (flat copy into rules/)
-cp -r $STAKSMITH_ROOT/rules/common/* $TARGET/rules/
+# Common rules. Copy whole directories: flattening makes same-named files overwrite each other
+cp -r $STAKSMITH_ROOT/rules/common $TARGET/rules/
 
-# Language-specific rules (flat copy into rules/)
-cp -r $STAKSMITH_ROOT/rules/typescript/* $TARGET/rules/   # if selected
-cp -r $STAKSMITH_ROOT/rules/python/* $TARGET/rules/        # if selected
-cp -r $STAKSMITH_ROOT/rules/golang/* $TARGET/rules/        # if selected
+# Language-specific rules
+cp -r $STAKSMITH_ROOT/rules/typescript $TARGET/rules/   # if selected
+cp -r $STAKSMITH_ROOT/rules/python $TARGET/rules/        # if selected
+cp -r $STAKSMITH_ROOT/rules/golang $TARGET/rules/        # if selected
 ```
 
 **Important**: If the user selects any language-specific rules but NOT common rules, warn them:

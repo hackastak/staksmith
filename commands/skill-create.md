@@ -1,6 +1,6 @@
 ---
 name: skill-create
-description: Analyze local git history to extract coding patterns and generate SKILL.md files. Local version of the Skill Creator GitHub App.
+description: Analyze local git history to extract coding patterns and generate SKILL.md files.
 allowed_tools: ["Bash", "Read", "Write", "Grep", "Glob"]
 ---
 
@@ -154,14 +154,6 @@ src/
 - Coverage target: 80%+
 - Framework: Vitest
 ```
-
-## GitHub App Integration
-
-For advanced features (10k+ commits, team sharing, auto-PRs), use the [Skill Creator GitHub App](https://github.com/apps/skill-creator):
-
-- Install: [github.com/apps/skill-creator](https://github.com/apps/skill-creator)
-- Comment `/skill-creator analyze` on any issue
-- Receives PR with generated skills
 
 ## Related Commands
 

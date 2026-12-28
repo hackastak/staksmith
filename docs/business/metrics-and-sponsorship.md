@@ -11,6 +11,8 @@ Use four categories in every update:
 3. **Product surface** — commands/skills/agents and cross-platform support
 4. **Reliability** — test pass counts and production bug turnaround
 
+> **Not live yet:** the `staksmith` npm package is unpublished and there is no GitHub App listing, as of 2026-12-28. Until they exist, use only the GitHub repository metrics below, and don't quote npm or App numbers.
+
 ## Pull Live Metrics
 
 ### npm downloads
@@ -40,9 +42,7 @@ gh api repos/hackastak/staksmith/traffic/clones
 ### GitHub App installs
 
 GitHub App install count is currently most reliable in the Marketplace/App dashboard.
-Use the latest value from:
-
-- [staksmith Tools Marketplace](https://github.com/marketplace/staksmith-tools)
+Link the listing here once it exists.
 
 ## What Cannot Be Measured Publicly (Yet)
 

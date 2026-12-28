@@ -46,7 +46,7 @@ head -n 50 large-file.txt
 **Symptom:** Agent doesn't remember previous context or observations
 
 **Causes:**
-- Disabled continuous-learning hooks
+- Observation hooks not set up. They are off by default since 1.0.6; follow the hook setup in `skills/continuous-learning-v2/SKILL.md`
 - Corrupted observation files
 - Project detection failures
 
@@ -99,13 +99,12 @@ grep -r "observe" ~/.claude/settings.json
 ls ~/.claude/plugins/cache/
 
 # Verify agent exists (marketplace install)
-ls ~/.claude/plugins/cache/*/agents/
+ls ~/.claude/plugins/cache/staksmith/staksmith/*/agents/
 
 # For manual install, agents should be in:
 ls ~/.claude/agents/  # Custom agents only
 
-# Reload plugin
-# Claude Code → Settings → Extensions → Reload
+# Reload: open /plugin, disable and re-enable staksmith, then restart Claude Code
 ```
 
 ### Workflow Execution Hangs
@@ -122,13 +121,10 @@ ls ~/.claude/agents/  # Custom agents only
 # 1. Check for stuck processes
 ps aux | grep claude
 
-# 2. Enable debug mode
-export CLAUDE_DEBUG=1
+# 2. Start with debug logging
+claude --debug
 
-# 3. Set shorter timeouts
-export CLAUDE_TIMEOUT=30
-
-# 4. Check network connectivity
+# 3. Check network connectivity
 curl -I https://api.anthropic.com
 ```
 
@@ -147,8 +143,7 @@ curl -I https://api.anthropic.com
 which node python3 npm git
 
 # Fix permissions on hook scripts
-chmod +x ~/.claude/plugins/cache/*/hooks/*.sh
-chmod +x ~/.claude/plugins/cache/*/skills/*/hooks/*.sh
+find ~/.claude/plugins/cache/staksmith -name "*.sh" -exec chmod +x {} \;
 
 # Check PATH includes necessary binaries
 echo $PATH
@@ -163,20 +158,25 @@ echo $PATH
 **Symptom:** Pre/post hooks don't execute
 
 **Causes:**
-- Hooks not registered in settings.json
+- Plugin disabled, or (manual install) hooks not copied into settings.json
+- Hook turned off by `STAKSMITH_HOOK_PROFILE` or `STAKSMITH_DISABLED_HOOKS`
 - Invalid hook syntax
 - Hook script not executable
 
 **Solutions:**
 ```bash
-# Check hooks are registered
+# Plugin install: hooks load from the plugin, not settings.json
+ls ~/.claude/plugins/cache/staksmith/staksmith/*/hooks/hooks.json
+
+# Manual install: check hooks are registered
 grep -A 10 '"hooks"' ~/.claude/settings.json
 
-# Verify hook files exist and are executable
-ls -la ~/.claude/plugins/cache/*/hooks/
+# Check the runtime controls
+echo "$STAKSMITH_HOOK_PROFILE / $STAKSMITH_DISABLED_HOOKS"
 
-# Test hook manually
-bash ~/.claude/plugins/cache/*/hooks/pre-bash.sh <<< '{"command":"echo test"}'
+# Test a hook manually from a clone (this one should exit 2)
+echo '{"tool_name":"Bash","tool_input":{"command":"git commit --no-verify -m x"}}' \
+  | node scripts/hooks/pre-bash-no-verify-block.js; echo "exit $?"
 
 # Re-register hooks (if using plugin)
 # Disable and re-enable plugin in Claude Code settings
@@ -212,26 +212,21 @@ npm --version
 python --version
 ```
 
-### Dev Server Blocker False Positives
+### Commit Blocked
 
-**Symptom:** Hook blocks legitimate commands mentioning "dev"
+**Symptom:** Claude Code refuses `git commit --no-verify`, `-n`, or a command that changes `core.hooksPath`
 
-**Causes:**
-- Heredoc content triggering pattern match
-- Non-dev commands with "dev" in arguments
+**Cause:** The commit bypass blocker, on by default in every profile. Setting up Husky also trips it, because Husky sets `core.hooksPath`.
 
 **Solutions:**
 ```bash
-# This is fixed in v1.8.0+ (PR #371)
-# Upgrade plugin to latest version
+# Run the command yourself in a terminal, outside Claude Code
 
-# Workaround: Wrap dev servers in tmux
-tmux new-session -d -s dev "npm run dev"
-tmux attach -t dev
-
-# Disable hook temporarily if needed
-# Edit ~/.claude/settings.json and remove pre-bash hook
+# Or turn the hook off
+export STAKSMITH_DISABLED_HOOKS="pre:bash:no-verify-block"
 ```
+
+If the commit scan itself blocked the commit, see [Commit Scan](README.md#commit-scan) for the blocklist, gitleaks and `.commit-scan.json` exceptions.
 
 ---
 
@@ -255,9 +250,9 @@ ls -la ~/.claude/plugins/cache/
 mv ~/.claude/plugins/cache ~/.claude/plugins/cache.backup.$(date +%Y%m%d-%H%M%S)
 mkdir -p ~/.claude/plugins/cache
 
-# Reinstall from marketplace
-# Claude Code → Extensions → staksmith → Uninstall
-# Then reinstall from marketplace
+# Reinstall from the marketplace, inside Claude Code
+# /plugin uninstall staksmith@staksmith
+# /plugin install staksmith@staksmith
 
 # Check Claude Code version
 claude --version
@@ -265,7 +260,7 @@ claude --version
 
 # Manual install (if marketplace fails)
 git clone https://github.com/hackastak/staksmith.git
-cp -r staksmith ~/.claude/plugins/staksmith
+cd staksmith && npm install && ./install.sh typescript
 ```
 
 ### Package Manager Detection Fails
@@ -321,8 +316,8 @@ find ~/.claude/homunculus/projects -name "observations.jsonl" -size +10M -exec s
   done
 ' sh {} +
 
-# Disable unused hooks temporarily
-# Edit ~/.claude/settings.json
+# Run fewer hooks
+export STAKSMITH_HOOK_PROFILE=minimal
 
 # Keep active observation files small
 # Large archives should live under ~/.claude/homunculus/archive/
@@ -369,12 +364,11 @@ chmod -R u+rwX,go+rX ~/.claude/homunculus
 ### "MODULE_NOT_FOUND"
 
 ```bash
-# Install plugin dependencies
-cd ~/.claude/plugins/cache/staksmith
+# Install plugin dependencies (use your installed version)
+cd ~/.claude/plugins/cache/staksmith/staksmith/<version>
 npm install
 
-# Or for manual install
-cd ~/.claude/plugins/staksmith
+# Or for a manual install, in your clone
 npm install
 ```
 
@@ -399,8 +393,7 @@ find ~/.claude/plugins -name "*.sh" -exec dos2unix {} \;
 1. **Check GitHub Issues**: [github.com/hackastak/staksmith/issues](https://github.com/hackastak/staksmith/issues)
 2. **Enable Debug Logging**:
    ```bash
-   export CLAUDE_DEBUG=1
-   export CLAUDE_LOG_LEVEL=debug
+   claude --debug
    ```
 3. **Collect Diagnostic Info**:
    ```bash

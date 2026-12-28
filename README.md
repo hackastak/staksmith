@@ -25,18 +25,18 @@ staksmith is organized into independent components — install the whole thing o
 | Component | What it is |
 |-----------|------------|
 | **Agents** | Specialized subagents for delegated work — planner, architect, code-reviewer, security-reviewer, tdd-guide, chief-of-staff, loop-operator, harness-optimizer, plus language-specific reviewers and build resolvers. |
-| **Skills** | Reusable workflow definitions and domain knowledge — TDD, code review, security, framework patterns (Django, Laravel, Next.js, Go, Swift, Rust, C++), spec-to-build (`to-spec` → `to-tickets` → `implement`), ADRs and domain modeling, research, writing/publishing, and knowledge-base workflows. |
+| **Skills** | Reusable workflow definitions and domain knowledge — TDD, code review, security, language and framework patterns (TypeScript/React, Python, Go, Rust, C++, Swift), spec-to-build (`to-spec` → `to-tickets` → `implement`), ADRs and domain modeling, research, writing/publishing, and knowledge-base workflows. |
 | **Commands** | Slash commands for quick execution (`/plan`, `/tdd`, `/code-review`, `/e2e`, `/build-fix`, `/refactor-clean`, `/harness-audit`, `/quality-gate`, and many more). |
 | **Rules** | Always-follow guidelines split into `common/` plus per-language directories. Install only the stacks you use. |
-| **Hooks** | Trigger-based automations for session persistence, formatting, type checks, cost tracking, quality gates, and secret detection. |
+| **Hooks** | Trigger-based automations for session persistence, formatting, type checks, cost tracking, quality gates, and blocking attempts to skip the pre-commit hook. |
 | **Contexts** | Dynamic system-prompt contexts for dev, review, and research modes. |
 | **MCP configs** | Ready-to-use MCP server configurations for common integrations. |
-| **CLI** | `staksmith` — selective install, `plan`, `doctor`, `repair`, `status`, `sessions`, `uninstall`. Driven by profile/module manifests in `manifests/`. |
+| **CLI** | `staksmith` — selective install, `plan`, `list-installed`, `doctor`, `repair`, `status`, `sessions`, `session-inspect`, `log-decision`, `uninstall`. Driven by profile/module manifests in `manifests/`. |
 | **Examples** | Real-world `CLAUDE.md` templates for several stacks. |
 
 **Browse the full catalog:** [`SKILLS.md`](SKILLS.md) indexes every skill (grouped by category), command, and agent with a one-line description and location. It is auto-generated from frontmatter by `node scripts/ci/skills-catalog.js`.
 
-**Go deeper on the custom skills:** [`CUSTOM_SKILLS.md`](CUSTOM_SKILLS.md) is a hand-authored reference for the 63 skills built for Staksmith (⭐ in the catalog), documenting how each one works, its inputs and outputs, and the vault structure it assumes, so they stay usable without the Obsidian vault they were designed around.
+**Go deeper on the custom skills:** [`CUSTOM_SKILLS.md`](CUSTOM_SKILLS.md) is a hand-authored reference for the 67 skills built for Staksmith (⭐ in the catalog), documenting how each one works, its inputs and outputs, and the vault structure it assumes, so they stay usable without the Obsidian vault they were designed around.
 
 ---
 
@@ -67,19 +67,19 @@ cd staksmith
 npm install        # or: pnpm install | yarn install | bun install
 
 # macOS/Linux
-./install.sh typescript    # or python, golang, swift, php, cpp
+./install.sh typescript    # or python, golang, swift, php
 # ./install.sh typescript python golang swift php
 # ./install.sh --target cursor typescript
 ```
 
 ```powershell
 # Windows PowerShell
-.\install.ps1 typescript   # or python, golang, swift, php, cpp
+.\install.ps1 typescript   # or python, golang, swift, php
 # .\install.ps1 typescript python golang swift php
 # .\install.ps1 --target cursor typescript
 ```
 
-`install.sh` / `install.ps1` are thin wrappers around the `staksmith` CLI — you can call it directly and install by profile instead of by language:
+`install.sh` / `install.ps1` are thin wrappers around the `staksmith` CLI. You can call it directly and install by profile instead of by language. The package is not published to npm yet, so run these from inside the clone:
 
 ```bash
 npx staksmith typescript                          # same as ./install.sh typescript
@@ -89,6 +89,8 @@ npx staksmith doctor                              # check for missing/drifted fi
 ```
 
 Profiles (`core`, `developer`, `security`, `research`, …) are defined in `manifests/install-profiles.json`.
+
+The C++ rules are not selectable by language yet. Copy them with `cp -r rules/cpp ~/.claude/rules/cpp`.
 
 For manual install instructions see the README in the `rules/` folder.
 
@@ -170,7 +172,7 @@ staksmith/
 |   |-- planner.md            # Feature implementation planning
 |   |-- architect.md          # Read-only architecture review
 |   |-- tdd-guide.md          # Test-driven development
-|   |-- code-reviewer.md      # Quality and security review
+|   |-- code-reviewer.md      # Quality and maintainability review
 |   |-- security-reviewer.md  # Vulnerability analysis
 |   |-- build-error-resolver.md
 |   |-- e2e-runner.md         # Playwright E2E testing
@@ -185,6 +187,7 @@ staksmith/
 |   |-- rust-reviewer.md      # Rust code review
 |   |-- cpp-reviewer.md       # C++ code review
 |   |-- database-reviewer.md  # Database/Supabase review
+|   |-- performance-reviewer.md # Latency, memory, and scalability review
 |   |-- ...                   # plus go/rust/cpp build resolvers
 |
 |-- skills/           # Workflow definitions and domain knowledge
@@ -198,7 +201,6 @@ staksmith/
 |   |-- continuous-learning-v2/ # Auto-extract patterns from sessions
 |   |-- to-spec/ to-tickets/ implement/  # Spec-to-build flow
 |   |-- adr-standard/ domain-modeling/   # Decision records and glossaries
-|   |-- django-* / laravel-*   # Framework patterns, security, TDD, verification
 |   |-- python-* / golang-* / rust-* / cpp-* / swift-*  # Per-language patterns & testing
 |   |-- deep-research/         # Multi-source, fact-checked research
 |   |-- ...                    # engineering, research, writing, and product skills
@@ -220,6 +222,7 @@ staksmith/
 |   |-- README.md             # Structure overview and installation guide
 |   |-- common/               # Language-agnostic principles
 |   |   |-- coding-style.md     # Immutability, file organization
+|   |   |-- development-workflow.md # Plan, TDD, review, evidence before completion
 |   |   |-- git-workflow.md     # Commit format, PR process
 |   |   |-- testing.md          # TDD, coverage requirements
 |   |   |-- performance.md      # Model selection, context management
@@ -245,6 +248,10 @@ staksmith/
 |   |-- ci/                   # Catalog + agent/command/skill/rule/hook validators
 |   |-- install-plan.js / install-apply.js / doctor.js / repair.js / uninstall.js
 |   |-- setup-package-manager.js
+|   |-- log-decision.js       # Per-session decision log
+|   |-- commit-scan/          # Pre-commit scan for secrets and private information
+|   |-- statusline-stoplight/ # Status line renderer
+|   |-- factory/              # Issue-to-change runner, dry run only (maintainer tool)
 |
 |-- manifests/        # Selective-install profiles, modules, and components
 |-- schemas/          # JSON Schemas for hooks, plugin, install manifests, state
@@ -257,7 +264,7 @@ staksmith/
 |   |-- research.md           # Research/exploration mode context
 |
 |-- examples/         # Example CLAUDE.md configs for real-world stacks
-|-- docs/             # Architecture notes, command↔agent map, release notes
+|-- docs/             # Architecture notes, command↔agent map, token optimization
 |-- plugins/          # Guide to Claude Code plugins and marketplaces
 |
 |-- mcp-configs/      # MCP server configurations
@@ -302,7 +309,7 @@ Tune the harness itself and run long-lived autonomous work:
 /model-route            # Pick the right model per task type
 /loop-start             # Start an autonomous loop run
 /loop-status            # Check loop progress and stalls
-/skill-health           # Report on skill frontmatter and coverage
+/skill-health           # Skill success rates, failure patterns, pending amendments
 ```
 
 ### Install Maintenance
@@ -340,6 +347,18 @@ Install is idempotent and never overwrites a `statusLine` you configured yoursel
 `--force`. The renderer is `scripts/statusline-stoplight/statusline.sh`. Context and the 7-day
 gauge use the same 8-cell bar: green under 60, yellow from 60, red at the compact budget (context)
 or at 80 (7-day). The 7-day gauge is omitted when the payload has no weekly limit.
+
+### Decision Log (beta)
+
+Records the decisions made in a session as they are made, one line each, in
+`docs/audit/sessions/<date>--<session-id>.md` of the repo you are working in:
+
+```bash
+node scripts/log-decision.js "chose X over Y because Z"
+node scripts/log-decision.js --question "split this up? -> yes, 6 tasks"
+```
+
+Outside a git repo it does nothing. The same command is available as `staksmith log-decision`.
 
 ### Commit Scan
 
@@ -403,6 +422,22 @@ version, so each exception shows up in the diff:
 
 With the plugin enabled, Claude Code also refuses `git commit --no-verify` and `-n`, and commands
 that change `core.hooksPath`. To turn that off, add `pre:bash:no-verify-block` to `STAKSMITH_DISABLED_HOOKS`.
+
+### Factory (maintainer tool, dry run only)
+
+`scripts/factory/` takes a GitHub issue through a build, the repo's own checks and a separate
+review, then stops with a proposed commit message, PR text and diff. It never commits, pushes or
+writes to GitHub. Agent-written code runs in a macOS sandbox, so it only works on macOS.
+
+```bash
+node scripts/factory/factory.js run <repo> <issue> --dry-run
+node scripts/factory/factory.js status        # jobs with stage, outcome and estimated cost
+node scripts/factory/factory.js clean         # remove stopped jobs' worktrees, keeping their diffs
+```
+
+Repos are listed in `scripts/factory/repos.json` (or the file named by `FACTORY_CONFIG`), and the
+issue needs the `factory` label. `scripts/factory/lint-message.js` checks commit and PR text and
+also works on its own.
 
 ---
 
@@ -478,18 +513,19 @@ This gives you instant access to all commands, agents, skills, and hooks.
 > # Clone the repo first
 > git clone https://github.com/hackastak/staksmith.git
 >
+> # Copy whole directories. Flattening them makes same-named files overwrite each other.
 > # Option A: User-level rules (applies to all projects)
 > mkdir -p ~/.claude/rules
-> cp -r staksmith/rules/common/* ~/.claude/rules/
-> cp -r staksmith/rules/typescript/* ~/.claude/rules/   # pick your stack
-> cp -r staksmith/rules/python/* ~/.claude/rules/
-> cp -r staksmith/rules/golang/* ~/.claude/rules/
-> cp -r staksmith/rules/php/* ~/.claude/rules/
+> cp -r staksmith/rules/common ~/.claude/rules/
+> cp -r staksmith/rules/typescript ~/.claude/rules/   # pick your stack
+> cp -r staksmith/rules/python ~/.claude/rules/
+> cp -r staksmith/rules/golang ~/.claude/rules/
+> cp -r staksmith/rules/php ~/.claude/rules/
 >
 > # Option B: Project-level rules (applies to current project only)
 > mkdir -p .claude/rules
-> cp -r staksmith/rules/common/* .claude/rules/
-> cp -r staksmith/rules/typescript/* .claude/rules/     # pick your stack
+> cp -r staksmith/rules/common .claude/rules/
+> cp -r staksmith/rules/typescript .claude/rules/     # pick your stack
 > ```
 
 ---
@@ -505,12 +541,13 @@ git clone https://github.com/hackastak/staksmith.git
 # Copy agents to your Claude config
 cp staksmith/agents/*.md ~/.claude/agents/
 
-# Copy rules (common + language-specific)
-cp -r staksmith/rules/common/* ~/.claude/rules/
-cp -r staksmith/rules/typescript/* ~/.claude/rules/   # pick your stack
-cp -r staksmith/rules/python/* ~/.claude/rules/
-cp -r staksmith/rules/golang/* ~/.claude/rules/
-cp -r staksmith/rules/php/* ~/.claude/rules/
+# Copy rules (common + language-specific), keeping the directories
+mkdir -p ~/.claude/rules
+cp -r staksmith/rules/common ~/.claude/rules/
+cp -r staksmith/rules/typescript ~/.claude/rules/   # pick your stack
+cp -r staksmith/rules/python ~/.claude/rules/
+cp -r staksmith/rules/golang ~/.claude/rules/
+cp -r staksmith/rules/php ~/.claude/rules/
 
 # Copy commands
 cp staksmith/commands/*.md ~/.claude/commands/
@@ -544,7 +581,7 @@ Subagents handle delegated tasks with limited scope. Example:
 name: code-reviewer
 description: Reviews code for quality, security, and maintainability
 tools: ["Read", "Grep", "Glob", "Bash"]
-model: opus
+model: sonnet
 ---
 
 You are a senior code reviewer...
@@ -566,14 +603,14 @@ Skills are workflow definitions invoked by commands or agents:
 
 ### Hooks
 
-Hooks fire on tool events. Example — warn about `console.log`:
+Hooks fire on tool events. The matcher is a tool name, and the script reads the tool input as JSON on stdin. Example, from `hooks/hooks.json` — warn about `console.log`:
 
 ```json
 {
-  "matcher": "tool == \"Edit\" && tool_input.file_path matches \"\\\\.(ts|tsx|js|jsx)$\"",
+  "matcher": "Edit",
   "hooks": [{
     "type": "command",
-    "command": "#!/bin/bash\ngrep -n 'console\\.log' \"$file_path\" && echo '[Hook] Remove console.log' >&2"
+    "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:edit:console-warn\" \"scripts/hooks/post-edit-console-warn.js\" \"standard,strict\""
   }]
 }
 ```
@@ -604,18 +641,19 @@ Not sure where to start? Use this quick reference:
 | I want to... | Use this command | Agent used |
 |--------------|-----------------|------------|
 | Plan a new feature | `/staksmith:plan "Add auth"` | planner |
-| Design system architecture | `/architect` | architect skill |
+| Design a module or interface | `/codebase-design` | *(skill)* |
 | Write code with tests first | `/tdd` | tdd-guide |
-| Review code I just wrote | `/code-review` | code-reviewer |
+| Review code I just wrote | `/review-changes` (uncommitted), `/code-review` (whole branch) | *(skills)* |
 | Fix a failing build | `/build-fix` | build-error-resolver |
 | Run end-to-end tests | `/e2e` | e2e-runner |
-| Find vulnerabilities in my code | *(auto-delegated)* | security-reviewer |
+| Find vulnerabilities in my code | `/security-scan` (inline), or auto-delegated | security-reviewer |
 | Remove dead code | `/refactor-clean` | refactor-cleaner |
 | Update documentation | `/update-docs` | doc-updater |
 | Review Go code | `/go-review` | go-reviewer |
 | Review Python code | `/python-review` | python-reviewer |
 | Audit database queries | *(auto-delegated)* | database-reviewer |
-| Tune hooks, MCPs, and settings | `/harness-audit` | harness-optimizer |
+| Score hooks, skills, commands, and agents | `/harness-audit` | *(script)* |
+| Tune hooks, MCPs, and settings | *(auto-delegated)* | harness-optimizer |
 | Run and monitor an autonomous loop | `/loop-start`, `/loop-status` | loop-operator |
 | Triage email/Slack and draft replies | *(auto-delegated)* | chief-of-staff |
 
@@ -628,19 +666,19 @@ See [`docs/COMMAND-AGENT-MAP.md`](docs/COMMAND-AGENT-MAP.md) for the full comman
 /staksmith:plan "Add user authentication with OAuth"
                                               → planner creates implementation blueprint
 /tdd                                          → tdd-guide enforces write-tests-first
-/code-review                                  → code-reviewer checks your work
+/code-review                                  → reviews the whole branch
 ```
 
 **Fixing a bug:**
 ```
 /tdd                                          → tdd-guide: write a failing test that reproduces it
                                               → implement the fix, verify test passes
-/code-review                                  → code-reviewer: catch regressions
+/review-changes                               → reviews the uncommitted diff
 ```
 
 **Preparing for production:**
 ```
-/code-review                                  → security-reviewer: OWASP Top 10 audit
+/security-scan                                → OWASP Top 10 audit
 /e2e                                          → e2e-runner: critical user flow tests
 /test-coverage                                → verify coverage thresholds
 /quality-gate                                 → final pre-commit quality bar
@@ -717,7 +755,7 @@ Yes. Use Option 2 (manual installation) and copy only what you need:
 cp staksmith/agents/*.md ~/.claude/agents/
 
 # Just rules
-cp -r staksmith/rules/common/* ~/.claude/rules/
+mkdir -p ~/.claude/rules && cp -r staksmith/rules/common ~/.claude/rules/
 ```
 
 Each component is fully independent.
@@ -750,8 +788,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). The short version:
 staksmith includes a test suite for its scripts, hooks, and platform configs:
 
 ```bash
-# Full CI check: validators (agents/commands/rules/skills/hooks/manifests),
-# catalog count check, then the test suite
+# Full check: validators (agents/commands/rules/skills/hooks/manifests/personal paths),
+# command parity and catalog checks, then the test suite
 npm test
 
 # Test suite only
@@ -769,7 +807,7 @@ npm run lint
 npm run coverage
 ```
 
-> The catalog validator (`scripts/ci/catalog.js`) checks that the agent/skill/command counts in this README and `AGENTS.md` match the repository. Update those numbers when you add or remove components.
+> There is no hosted CI, so run `npm test` and `npm run lint` before you open a PR. After adding or removing a skill, command or agent, regenerate the catalog with `node scripts/ci/skills-catalog.js`.
 
 ---
 
@@ -798,7 +836,7 @@ New work goes in as an issue first.
 ### Ideas for contributions
 
 - Language-specific skills (C#, Kotlin) — Go, Python, Rust, Swift, C++, and TypeScript already included
-- Framework-specific configs (Rails, FastAPI, NestJS) — Django, Laravel already included
+- Framework-specific configs (Django, Laravel, Rails, FastAPI, NestJS)
 - DevOps agents (Kubernetes, Terraform, AWS, Docker)
 - Testing strategies (different frameworks, visual regression)
 - Domain-specific knowledge (ML, data engineering, mobile)

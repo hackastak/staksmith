@@ -71,7 +71,7 @@ Citations:
 - Never invent a caller, an API, a test name, or a line number. An anchorless claim is correct. A fabricated citation is fatal.
 - Review skills already treat a fabricated `file:line` as fatal. This rule is that bar for every completion claim, not only review findings.
 
-Script the check when you will repeat it. The strongest proof is a deterministic script that re-runs the same comparison, not a one-time eyeball. Write the script, run it, and keep the output where a reviewer can re-run it. Commit that artifact only for large or complex work whose trail has to be auditable later, such as a big port or migration. `show-me-your-work` is not ported. Do not block on it.
+Script the check when you will repeat it. The strongest proof is a deterministic script that re-runs the same comparison, not a one-time eyeball. Write the script, run it, and keep the output where a reviewer can re-run it. Commit that artifact only for large or complex work whose trail has to be auditable later, such as a big port or migration. `show-me-your-work` keeps a decision trail for long or unattended runs. It is optional. Do not block on it.
 
 Before you say it works, name the artifact, the command or observation, and the result. If you could not check the real artifact, say that. Do not upgrade a proxy into a pass.
 

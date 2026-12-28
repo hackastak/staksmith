@@ -4,7 +4,9 @@
 
 - **PreToolUse**: Before tool execution (validation, parameter modification)
 - **PostToolUse**: After tool execution (auto-format, checks)
-- **Stop**: When session ends (final verification)
+- **Stop**: After each response (final verification)
+- **SessionStart / SessionEnd**: At session boundaries (load and save context)
+- **PreCompact**: Before context compaction (save state)
 
 ## Auto-Accept Permissions
 
