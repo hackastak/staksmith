@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Junior handover readiness**: `/junior-ready` reads repo docs/code/tests/CI, the configured issue tracker and optional project vault notes, then reports a readiness verdict, ownership for every open issue, ordered junior scope, senior checkpoints and ranked gaps. Read-only, with cited evidence and explicit handling of missing sources or an empty backlog.
+
 - **Commit scan**: `scripts/commit-scan/` adds a `pre-commit` hook that blocks a commit when the staged changes contain secrets (using gitleaks), email addresses, home folder paths, internal hosts, or terms from your private blocklist. Exceptions go in `.commit-scan.json`. It also checks commit messages and PR text on request.
 - **Commit bypass blocker, on by default**: Claude Code now refuses `git commit --no-verify` and `-n`, and commands that change `core.hooksPath`. This also stops it from setting up Husky by hand. Turn it off by adding `pre:bash:no-verify-block` to `STAKSMITH_DISABLED_HOOKS`.
 - **Factory runner (dry run only)**: `scripts/factory/factory.js` takes a GitHub issue through a sandboxed build, the repo's own checks and a separate review, then stops with a proposed commit message, PR text and diff. It never commits, pushes or writes to GitHub. macOS only.

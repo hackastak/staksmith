@@ -1,6 +1,6 @@
 # Custom Skills
 
-Deep reference for the **67 skills built for Staksmith** (`origin: Hackastak`), the ones marked ⭐ in [`SKILLS.md`](SKILLS.md). It exists so these skills stay usable **without the Obsidian vault** many of them were designed around.
+Deep reference for the **68 skills built for Staksmith** (`origin: Hackastak`), the ones marked ⭐ in [`SKILLS.md`](SKILLS.md). It exists so these skills stay usable **without the Obsidian vault** many of them were designed around.
 
 **How this differs from [`SKILLS.md`](SKILLS.md).** That catalog is auto-generated and indexes *every* skill with a one-line description and location. This document is hand-authored and goes deeper, on the custom skills only: how each one works, what it takes as input, what it produces, and exactly which vault structure it assumes. Use `SKILLS.md` to find a skill; come here to understand how to run it.
 
@@ -410,6 +410,16 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 **Related.** `design-workflow`, `setup-pre-commit`, `setup-ts-deep-modules`, `diagnosing-bugs`.
 
 ## Code Review & Quality
+
+### `junior-ready`
+
+**Purpose.** Assesses whether a project can be handed to a junior engineer, how much they can own, and where senior involvement is needed. Judges the handover package, not an individual's ability.
+**When to use.** Before onboarding or delegating a project, when asking "is this ready to hand over?" or "what can a junior own?", or via `/junior-ready`.
+**How it works.** Resolves the configured tracker and optional vault project, inventories every open issue, checks setup, issue quality, recorded decisions, tests/CI, risky areas and drift, then classifies and dependency-orders work. Missing sources remain explicit unknowns rather than an empty backlog.
+**Inputs.** Current repo (or a named checkout), `docs/agents/issue-tracker.md` when present, repo docs/code/tests/CI, all open tracker issues and dependencies, and the matched project's vault plans/notes/todos. Supports GitHub, vault and local tracker conventions. Read-only GitHub access requires `gh` or equivalent tooling.
+**Outputs.** One chat report: Ready/Partly ready/Not ready, ordered junior-owned scope, every issue classified, senior checkpoints tied to issue/milestone phases, ranked gaps, and a source/skip ledger. Every finding cites evidence. Writes no files, issues or notes; does not execute setup or tests.
+**Vault dependencies.** Optional explicit project path, or `$VAULT_PATH` (default `~/Developer/My_Notes`) with `1. Projects/<Project>/`. Ambiguous matches are not guessed. Works without a vault and with an empty backlog, reporting skipped checks and area-level scope where appropriate.
+**Related.** `handoff`, `what-next`, `project-triage`, `audit-codebase`, `setup-hackastak`.
 
 ### `a11y-review`
 
