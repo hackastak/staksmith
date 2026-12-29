@@ -90,6 +90,7 @@ Skills with a `scripts/` phase pipeline cache intermediate results under `~/.cla
 | `receiving-code-review` | Check inbound review feedback before acting on it |
 | `interrogate` | Adversarial review of a diff by one reviewer per model, then a lead verdict |
 | `audit-codebase` | Whole-repo audit that fans out the specialist reviewers into one ranked report |
+| `junior-ready` | Read-only handover assessment: junior-owned scope, senior checkpoints, and evidence-backed gaps |
 | `perf-review` | Performance review ranked by real hot-path impact |
 | `a11y-review` | Accessibility review of frontend code against WCAG |
 | `test-audit` | Audit a test suite for coverage gaps and weak tests |
