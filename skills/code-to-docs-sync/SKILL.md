@@ -312,7 +312,7 @@ Track which fixes are accepted/rejected to improve suggestions:
 
 ## Related Skills
 
-- **/review-pr**: Include docs checks in PR reviews
+- **/review-github-pr**: Include docs checks in PR reviews
 - **vault-to-code-bridge**: Sync vault notes to code docs
 - **weekly-momentum-report**: Track docs maintenance
 

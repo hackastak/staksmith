@@ -50,6 +50,7 @@ When preparing a release, verify the same version is reflected anywhere it is su
 - `.claude-plugin/plugin.json`
 - `.claude-plugin/marketplace.json`
 - `.opencode/package.json`
+- `.opencode/index.ts` (the `VERSION` constant)
 - release notes or changelog entries when the release process expects them
 
 ### 5. Be explicit about continuous-learning changes

@@ -2,6 +2,19 @@
 
 This document captures architect-level improvements for the staksmith project. It is written from the perspective of a Claude Code coding architect aiming to improve maintainability, consistency, and long-term quality.
 
+> **Status (2026-12-28):** most of this is done. The sections below are kept as the original reasoning, so the numbers and file states in them are out of date.
+>
+> | Recommendation | Status |
+> |---|---|
+> | 1.1 Count sync | Done. `scripts/ci/catalog.js` checks any documented counts, and `SKILLS.md` is generated |
+> | 1.2 Command → agent map | Done, by hand: [`COMMAND-AGENT-MAP.md`](COMMAND-AGENT-MAP.md) |
+> | 2.1 Test discovery | Done. `tests/run-all.js` finds `*.test.js` files itself |
+> | 2.2 Coverage | Done locally: `npm run coverage` enforces 80%. There is no hosted CI to run it |
+> | 3.1 Hooks schema | Done. `validate-hooks.js` validates with `ajv` |
+> | 4.1 Skill subset sync | Documented in `CONTRIBUTING.md`. No automated check |
+> | 4.2 Translation drift | No longer applies. The translations were removed |
+> | 5.1 Hook runtime | Done. Every hook registered in `hooks/hooks.json` runs through Node since 1.0.6 |
+
 ---
 
 ## 1. Documentation and Single Source of Truth

@@ -39,7 +39,7 @@ Each layer has a specific job. Do not skip layers. Do not try to make one tool d
 Collect the source material:
 - **Screen Studio**: polished screen recordings for app demos, coding sessions, browser workflows
 - **Raw camera footage**: vlog footage, interviews, event recordings
-- **Desktop capture via VideoDB**: session recording with real-time context (see `videodb` skill)
+- **Desktop capture via VideoDB**: session recording with real-time context
 
 Output: raw files ready for organization.
 
@@ -304,4 +304,3 @@ identify the 5 most engaging 30-second clips for social media."
 ## Related Skills
 
 - `fal-ai-media` — AI image, video, and audio generation
-- `videodb` — Server-side video processing, indexing, and streaming

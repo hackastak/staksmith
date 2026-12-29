@@ -451,4 +451,4 @@ Every section here is regenerated on each run, which is exactly why ADR bodies a
 - **domain-modeling**: Shapes scaffolded ADRs into the house sections; maintains `CONTEXT.md`
 - **code-to-docs-sync**: Ongoing synchronization
 - **/sync**: Vault synchronization
-- **inbox-gradient-accelerator**: Organize project notes
+- **inbox**: Organize project notes

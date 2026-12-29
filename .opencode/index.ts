@@ -41,7 +41,7 @@ export { StaksmithHooksPlugin, default } from "./plugins/index.js"
 export * from "./plugins/index.js"
 
 // Version export
-export const VERSION = "1.0.3"
+export const VERSION = "1.0.6"
 
 // Plugin metadata
 export const metadata = {

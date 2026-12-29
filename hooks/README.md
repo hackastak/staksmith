@@ -20,10 +20,10 @@ User request → Claude picks a tool → PreToolUse hook runs → Tool executes 
 
 | Hook | Matcher | Behavior | Exit Code |
 |------|---------|----------|-----------|
-| **Dev server blocker** | `Bash` | Blocks `npm run dev` etc. outside tmux — ensures log access | 2 (blocks) |
+| **Dev server auto-tmux** | `Bash` | Rewrites `npm run dev` etc. to run in a detached tmux session named after the directory (a new `cmd` window on Windows). Passes the command through when tmux is missing. Not controlled by the profile or `STAKSMITH_DISABLED_HOOKS` | 0 |
 | **Commit bypass blocker** | `Bash` | Blocks `git commit` with `--no-verify`, `-n` or a `core.hooksPath` override, and commands that change `core.hooksPath`, so an agent can't skip the pre-commit hook | 2 (blocks) |
-| **Tmux reminder** | `Bash` | Suggests tmux for long-running commands (npm test, cargo build, docker) | 0 (warns) |
-| **Git push reminder** | `Bash` | Reminds to review changes before `git push` | 0 (warns) |
+| **Tmux reminder** | `Bash` | Suggests tmux for long-running commands (npm test, cargo build, docker). `strict` profile only | 0 (warns) |
+| **Git push reminder** | `Bash` | Reminds to review changes before `git push`. `strict` profile only | 0 (warns) |
 | **Doc file warning** | `Write` | Warns about non-standard `.md`/`.txt` files (allows README, CLAUDE, CONTRIBUTING, CHANGELOG, LICENSE, SKILL, docs/, skills/); cross-platform path handling | 0 (warns) |
 | **Strategic compact** | `Edit\|Write` | Suggests manual `/compact` at logical intervals (every ~50 tool calls) | 0 (warns) |
 | **InsAIts security monitor (opt-in)** | `Bash\|Write\|Edit\|MultiEdit` | Optional security scan for high-signal tool inputs. Disabled unless `STAKSMITH_ENABLE_INSAITS=1`. Blocks on critical findings, warns on non-critical, and writes audit log to `.insaits_audit_session.jsonl`. Requires `pip install insa-its`. [Details](../scripts/hooks/insaits-security-monitor.py) | 2 (blocks critical) / 0 (warns) |
@@ -33,9 +33,9 @@ User request → Claude picks a tool → PreToolUse hook runs → Tool executes 
 | Hook | Matcher | What It Does |
 |------|---------|-------------|
 | **PR logger** | `Bash` | Logs PR URL and review command after `gh pr create` |
-| **Build analysis** | `Bash` | Background analysis after build commands (async, non-blocking) |
+| **Build notice** | `Bash` | Example async hook: prints a notice after build commands, with no analysis yet |
 | **Quality gate** | `Edit\|Write\|MultiEdit` | Runs fast quality checks after edits |
-| **Prettier format** | `Edit` | Auto-formats JS/TS files with Prettier after edits |
+| **Auto-format** | `Edit` | Formats JS/TS files with Biome or Prettier, whichever the project uses |
 | **TypeScript check** | `Edit` | Runs `tsc --noEmit` after editing `.ts`/`.tsx` files |
 | **console.log warning** | `Edit` | Warns about `console.log` statements in edited files |
 
@@ -48,7 +48,7 @@ User request → Claude picks a tool → PreToolUse hook runs → Tool executes 
 | **Console.log audit** | `Stop` | Checks all modified files for `console.log` after each response |
 | **Session summary** | `Stop` | Persists session state when transcript path is available |
 | **Pattern extraction** | `Stop` | Evaluates session for extractable patterns (continuous learning) |
-| **Cost tracker** | `Stop` | Emits lightweight run-cost telemetry markers |
+| **Cost tracker** | `Stop` | Appends token counts and an estimated cost to `~/.claude/metrics/costs.jsonl` |
 | **Session end marker** | `SessionEnd` | Lifecycle marker and cleanup log |
 
 ## Customizing Hooks
@@ -104,7 +104,7 @@ process.stdin.on('end', () => {
   // Access tool info
   const toolName = input.tool_name;        // "Edit", "Bash", "Write", etc.
   const toolInput = input.tool_input;      // Tool-specific parameters
-  const toolOutput = input.tool_output;    // Only available in PostToolUse
+  const toolResponse = input.tool_response; // Only available in PostToolUse
 
   // Warn (non-blocking): write to stderr
   console.error('[Hook] Warning message shown to Claude');
@@ -134,9 +134,7 @@ interface HookInput {
     new_string?: string;      // Edit: replacement text
     content?: string;         // Write: file content
   };
-  tool_output?: {             // PostToolUse only
-    output?: string;          // Command/tool output
-  };
+  tool_response?: unknown;    // PostToolUse only: the tool's result, shape depends on the tool
 }
 ```
 
@@ -211,7 +209,7 @@ Async hooks run in the background. They cannot block tool execution.
 
 ## Cross-Platform Notes
 
-Hook logic is implemented in Node.js scripts for cross-platform behavior on Windows, macOS, and Linux. A small number of shell wrappers are retained for continuous-learning observer hooks; those wrappers are profile-gated and have Windows-safe fallback behavior.
+Hook logic is implemented in Node.js scripts for cross-platform behavior on Windows, macOS, and Linux. The continuous-learning observer (`skills/continuous-learning-v2/hooks/observe.sh`) is a shell script and is not registered by default since 1.0.6. To turn it on, follow the hook setup in that skill's `SKILL.md`.
 
 ## Related
 

@@ -28,7 +28,7 @@ You can also name one directly with `/skill-name`, or `/staksmith:skill-name` wh
 
 ## Anatomy of a skill
 
-The only required file is `SKILL.md` with YAML frontmatter:
+The only required file is `SKILL.md` with YAML frontmatter. `category` places the skill in [`SKILLS.md`](../SKILLS.md):
 
 ```markdown
 ---
@@ -36,7 +36,8 @@ name: review-changes
 description: Review only the changes in the working tree — the staged and unstaged
   diff against HEAD. Read-only, with attribution so inherited debt doesn't block
   your own work.
-origin: staksmith
+category: "Code Review & Quality"
+origin: Hackastak
 ---
 
 # Review Changes
@@ -49,8 +50,8 @@ Most skills are prompt-only. A minority ship supporting files:
 
 | Optional file | Used by | Purpose |
 |---------------|---------|---------|
-| `scripts/` | 14 skills | Deterministic shell/Node steps the model shells out to (scan → analyze → execute) |
-| `config.json` | 9 skills | Tunable paths, thresholds, and dry-run flags so behavior changes without editing prose |
+| `scripts/` | Script-backed skills | Deterministic shell/Node steps the model shells out to (scan → analyze → execute) |
+| `config.json` | Configurable skills | Tunable paths, thresholds, and dry-run flags so behavior changes without editing prose |
 
 Skills with a `scripts/` phase pipeline cache intermediate results under `~/.claude/homunculus/{skill-name}/`, which makes long runs resumable and inspectable.
 
@@ -64,6 +65,7 @@ Skills with a `scripts/` phase pipeline cache intermediate results under `~/.cla
 
 | Skill | What it does |
 |-------|--------------|
+| `sdd-workflow` | Spec-driven development: requirements, spec, tickets, test-first build, spec check |
 | `implement` | Implement work described by a spec, tickets, an issue, or the conversation |
 | `prototype` | Throwaway prototype to answer a design question |
 | `tdd-workflow` | Seams-first TDD with boundary-only mocking and 80%+ coverage |
@@ -74,6 +76,7 @@ Skills with a `scripts/` phase pipeline cache intermediate results under `~/.cla
 | `ai-regression-testing` | Regression strategies for AI-assisted development, sandbox-mode API tests |
 | `verification-loop` | Comprehensive verification pass over a session's work |
 | `search-first` | Research existing tools and libraries before writing custom code |
+| `blast-radius` | Find what a change could break beyond the diff, and prove it by running code |
 | `git-guardrails` | Hook that blocks dangerous git commands before they execute |
 | `setup-pre-commit` | Husky + lint-staged pre-commit hooks with type checks and tests |
 
@@ -84,12 +87,20 @@ Skills with a `scripts/` phase pipeline cache intermediate results under `~/.cla
 | `code-review` | Review the whole branch architecturally, read-only |
 | `review-changes` | Review only the working-tree diff, with debt attribution |
 | `review-github-pr` | Review a GitHub PR by number across six dimensions |
+| `receiving-code-review` | Check inbound review feedback before acting on it |
+| `interrogate` | Adversarial review of a diff by one reviewer per model, then a lead verdict |
+| `audit-codebase` | Whole-repo audit that fans out the specialist reviewers into one ranked report |
+| `perf-review` | Performance review ranked by real hot-path impact |
+| `a11y-review` | Accessibility review of frontend code against WCAG |
+| `test-audit` | Audit a test suite for coverage gaps and weak tests |
+| `security-scan` | Whole-repo security audit, run inline |
 | `security-review` | Checklist for auth, user input, secrets, endpoints, payments |
 
 ### Design, decisions & planning
 
 | Skill | What it does |
 |-------|--------------|
+| `brainstorming` | Settle intent, requirements, and design before building, with explicit approval |
 | `grill-me` | Relentless one-question-at-a-time interview until a plan holds up |
 | `challenge` | Pressure-test a belief by hunting contradictions and hidden assumptions |
 | `blueprint` | Turn a one-line objective into a multi-session construction plan |
@@ -101,6 +112,9 @@ Skills with a `scripts/` phase pipeline cache intermediate results under `~/.cla
 | `adr-standard` | The house ADR format — mandatory sections, supersede-don't-edit |
 | `domain-modeling` | Pin down ubiquitous language and record architectural decisions |
 | `codebase-design` | Vocabulary for designing deep modules |
+| `how` | Explain how code works and where it should live |
+| `why` | Investigate why code is shaped the way it is, with cited evidence |
+| `arena` | Run parallel attempts at one task, pick a base, graft in the best parts |
 | `improve-codebase-architecture` | Scan for deepening opportunities, report them, then grill the one you pick |
 | `setup-ts-deep-modules` | Wire dependency-cruiser so each TS package is a deep module |
 | `design-workflow` | Grill the user's recurring loops and turn each into a workflow spec |
@@ -146,6 +160,7 @@ Skills with a `scripts/` phase pipeline cache intermediate results under `~/.cla
 | `claude-api` | Messages API, streaming, tool use, vision, thinking, batches, caching |
 | `mcp-server-patterns` | Build MCP servers with the Node/TS SDK — tools, resources, prompts |
 | `prompt-optimizer` | Analyze a raw prompt, match staksmith components, emit an optimized one |
+| `show-me-your-work` | Keep a reviewable decision trail for long or unattended runs |
 | `continuous-learning` | Extract reusable patterns from sessions into learned skills |
 | `continuous-learning-v2` | Instinct-based learning with confidence scoring and skill evolution |
 
@@ -153,6 +168,9 @@ Skills with a `scripts/` phase pipeline cache intermediate results under `~/.cla
 
 | Skill | What it does |
 |-------|--------------|
+| `ask-hackastak` | Route a situation to the right skill |
+| `setup-hackastak` | Configure a repo's issue tracker, triage labels, and domain-model layout |
+| `handoff` | Write a handoff document so a fresh session can continue the work |
 | `skill-design` | Vocabulary and principles that make a skill predictable |
 | `skill-stocktake` | Audit skills and commands for quality (Quick Scan or Full Stocktake) |
 | `configure-staksmith` | Interactive installer for skills and rules, user- or project-level |
@@ -177,6 +195,8 @@ Skills with a `scripts/` phase pipeline cache intermediate results under `~/.cla
 |-------|--------------|
 | `inbox` | Process `0. Inbox/` into PARA directories with per-file confirmation |
 | `inbox-scan` / `inbox-classify` / `inbox-organize` | The scan → classify → move phases, usable standalone |
+| `digest` | Triage saved clippings into five verdicts so only new ideas become notes |
+| `quick-note` | Add a one-line summary of this chat to the weekly note |
 | `sync` | Load full vault context — weeklies, active projects, tasks, recent edits |
 | `backlinks` | Find orphans and cluster bridges, then add links and stubs |
 | `connect` | Find connections between two topics through the wikilink graph |
@@ -188,6 +208,7 @@ Skills with a `scripts/` phase pipeline cache intermediate results under `~/.cla
 | `book-notes` | Distill a non-fiction book into a source-grounded vault note: thesis, frameworks, evidence, and an execution blueprint |
 | `backlog-review` | Verify open backlog items against repo evidence, close the done ones |
 | `what-next` | Index a project's open todos, prioritize them, return the top 3 next tasks |
+| `project-triage` | Finish Line Test and four-burner cap over the project list, recommendations only |
 | `weekly-momentum-report` | Aggregate git, vault tasks, and GitHub into a weekly review |
 | `vault-to-code-bridge` | Turn vault project notes into ADRs, specs, and CLAUDE.md files |
 | `money` | Mine the vault for monetization opportunities, then go beyond it |
@@ -203,10 +224,11 @@ Skills with a `scripts/` phase pipeline cache intermediate results under `~/.cla
 | `writing-grounding` | The grounding system shared by the writing skills |
 | `blog-ideas` | Generate post ideas from vault expertise, filtered through strategy |
 | `blog-draft` | Draft a full post by mining the vault for evidence |
+| `unslop` | Cut AI tells from any writing |
 | `polish` | Voice/structure/SEO audit, fixes, and a pre-publish checklist |
 | `content` | Content calendar and publishing pipeline — buffer health, pillar balance |
 
-### Product & fundraising
+### Product & business
 
 | Skill | What it does |
 |-------|--------------|
@@ -214,13 +236,6 @@ Skills with a `scripts/` phase pipeline cache intermediate results under `~/.cla
 | `product-pipeline` | Product calendar, launches, revenue tracking, what to build next |
 | `package-product` | Package guides, templates, and bundles for Gumroad with sales pages |
 | `visa-doc-translate` | Translate visa documents and produce a bilingual PDF |
-
-### Operations (codified domain expertise)
-
-Each of these encodes 15+ years of practitioner judgment in a specific operational domain — frameworks, escalation protocols, and decision rules rather than software patterns.
-
-| Skill | Domain |
-|-------|--------|
 
 ---
 
@@ -230,24 +245,26 @@ Each of these encodes 15+ years of practitioner judgment in a specific operation
 # 1. Create the skill directory
 mkdir -p skills/my-skill
 
-# 2. Write skills/my-skill/SKILL.md with `name` and `description` frontmatter
+# 2. Write skills/my-skill/SKILL.md with `name`, `description`, and `category` frontmatter
 
 # 3. Only if the skill needs deterministic steps, add scripts/ and config.json,
 #    then make the scripts executable (a missing exec bit is a silent failure)
 chmod +x skills/my-skill/scripts/*.sh
 
-# 4. Add the skill to the catalog above
+# 4. Add the skill to the catalog above, then generate its command and SKILLS.md entry
+npm run generate:commands
+node scripts/ci/skills-catalog.js
 ```
 
 Then validate:
 
 ```bash
-node scripts/ci/validate-skills.js   # frontmatter and structure
-node scripts/ci/catalog.js --text    # counts must match README.md and AGENTS.md
-npm test                             # everything
+node scripts/ci/validate-skills.js          # every skill has a non-empty SKILL.md
+node scripts/ci/skills-catalog.js --check   # SKILLS.md is up to date (not part of npm test)
+npm test                                    # everything else
 ```
 
-Adding or removing a skill changes the catalog count, so update the totals in the [root README](../README.md) and [`AGENTS.md`](../AGENTS.md) — CI fails otherwise.
+If the skill is marked `origin: Hackastak`, also add an entry to [`CUSTOM_SKILLS.md`](../CUSTOM_SKILLS.md) and update its count there and in the [root README](../README.md).
 
 ### Quality bar
 

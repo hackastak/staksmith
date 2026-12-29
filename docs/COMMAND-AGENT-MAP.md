@@ -1,21 +1,35 @@
 # Command → Agent / Skill Map
 
-This document lists each slash command and the primary agent(s) or skills it invokes. Use it to discover which commands use which agents and to keep refactoring consistent.
+This document lists the hand-written slash commands and the primary agent(s) or skills each one uses. Every other command is a generated wrapper that runs the skill with the same name, so those are not listed (see [`SKILLS.md`](../SKILLS.md) for all of them). Use it to discover which commands use which agents and to keep refactoring consistent.
 
 | Command | Primary agent(s) | Notes |
 |---------|------------------|--------|
 | `/plan` | planner | Implementation planning before code |
 | `/tdd` | tdd-guide | Test-driven development |
-| `/code-review` | code-reviewer | Quality and security review |
+| `/code-review` | — | code-review skill (generated wrapper), whole branch |
+| `/review-changes` | — | review-changes skill (generated wrapper), uncommitted diff |
+| `/audit-codebase` | code-reviewer, security-reviewer, architect, refactor-cleaner, database-reviewer, performance-reviewer, language reviewers | Whole-repo audit, merged into one report |
+| `/security-scan` | — | security-scan skill, runs inline |
+| `/perf-review` | performance-reviewer (large repos) | perf-review skill |
+| `/a11y-review` | — | a11y-review skill |
+| `/test-audit` | — | test-audit skill |
+| `/sdd` | — | sdd-workflow skill |
 | `/build-fix` | build-error-resolver | Fix build/type errors |
 | `/e2e` | e2e-runner | Playwright E2E tests |
 | `/refactor-clean` | refactor-cleaner | Dead code removal |
 | `/update-docs` | doc-updater | Documentation sync |
 | `/update-codemaps` | doc-updater | Codemaps / architecture docs |
 | `/go-review` | go-reviewer | Go code review |
-| `/go-test` | tdd-guide | Go TDD workflow |
+| `/go-test` | — | tdd-workflow and golang-testing skills |
 | `/go-build` | go-build-resolver | Fix Go build errors |
 | `/python-review` | python-reviewer | Python code review |
+| `/rust-review` | rust-reviewer | Rust code review |
+| `/rust-test` | — | rust-testing skill |
+| `/rust-build` | rust-build-resolver | Fix Rust build errors |
+| `/cpp-review` | cpp-reviewer | C++ code review |
+| `/cpp-test` | — | tdd-workflow and cpp-testing skills |
+| `/cpp-build` | cpp-build-resolver | Fix C++ build errors |
+| `/docs` | — | Context7 MCP, documentation-lookup skill |
 | `/harness-audit` | — | Harness scorecard (no single agent) |
 | `/loop-start` | loop-operator | Start autonomous loop |
 | `/loop-status` | loop-operator | Inspect loop status |
@@ -36,11 +50,17 @@ This document lists each slash command and the primary agent(s) or skills it inv
 | `/promote` | — | continuous-learning-v2 |
 | `/projects` | — | continuous-learning-v2 |
 | `/skill-create` | — | skill-create-output script, git history |
+| `/skill-health` | — | skills-health script |
+| `/prompt-optimize` | — | prompt-optimizer skill |
+| `/statusline` | — | statusline-setup script |
 | `/checkpoint` | — | verification-loop skill |
 | `/verify` | — | verification-loop skill |
 | `/eval` | — | eval-harness skill |
 | `/test-coverage` | — | Coverage analysis |
 | `/sessions` | — | Session history |
+| `/save-session` | — | Write session state to `~/.claude/sessions/` |
+| `/resume-session` | — | Load a saved session, or catch up on recent chats |
+| `/aside` | — | Side question without losing the current task |
 | `/setup-pm` | — | Package manager setup script |
 | `/pm2` | — | PM2 service lifecycle |
 
@@ -53,6 +73,6 @@ This document lists each slash command and the primary agent(s) or skills it inv
 
 ## How to use this map
 
-- **Discoverability:** Find which command triggers which agent (e.g. “use `/code-review` for code-reviewer”).
+- **Discoverability:** Find which command triggers which agent (e.g. “use `/python-review` for python-reviewer”).
 - **Refactoring:** When renaming or removing an agent, search this doc and the command files for references.
 - **CI/docs:** The catalog script (`node scripts/ci/catalog.js`) outputs agent/command/skill counts; this map complements it with command–agent relationships.

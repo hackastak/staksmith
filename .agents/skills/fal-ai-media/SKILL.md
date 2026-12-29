@@ -272,5 +272,4 @@ models()
 
 ## Related Skills
 
-- `videodb` — Video processing, editing, and streaming
 - `video-editing` — AI-powered video editing workflows

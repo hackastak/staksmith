@@ -1,6 +1,6 @@
 # Custom Skills
 
-Deep reference for the **63 skills built for Staksmith** (`origin: Hackastak`), the ones marked ⭐ in [`SKILLS.md`](SKILLS.md). It exists so these skills stay usable **without the Obsidian vault** many of them were designed around.
+Deep reference for the **67 skills built for Staksmith** (`origin: Hackastak`), the ones marked ⭐ in [`SKILLS.md`](SKILLS.md). It exists so these skills stay usable **without the Obsidian vault** many of them were designed around.
 
 **How this differs from [`SKILLS.md`](SKILLS.md).** That catalog is auto-generated and indexes *every* skill with a one-line description and location. This document is hand-authored and goes deeper, on the custom skills only: how each one works, what it takes as input, what it produces, and exactly which vault structure it assumes. Use `SKILLS.md` to find a skill; come here to understand how to run it.
 
@@ -37,6 +37,16 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 **Vault dependencies.** Assumes the PARA structure (`1. Projects/`, `2. Areas/`, `3. Resources/`, `4. Archive/`), `_Weekly/<year>/`, and `0.1 Tasks_List/Master_Task_List.md`. Scoring weights lean on PARA categories.
 **Related.** `inbox` (process inbox notes before wiring them in place), `connect`, `trace`.
 
+### `book-notes`
+
+**Purpose.** Turns a non-fiction book into one vault note you can act on: the core thesis, the author's own frameworks, the key takeaways each tied to a chapter, and an execution blueprint of the protocols the author prescribes. Nothing goes in that the text does not say.
+**When to use.** When you want structured, source-grounded notes from a book you have the text of. Not for fiction, a quick takeaway, or a title with no source.
+**How it works.** Seven steps: resolve the source to plain text, chunk it by chapter, extract claims, mechanics, evidence, protocols and frameworks per chunk, synthesize across chunks, link to related vault notes that exist, save the note, and report back. Unreadable or missing chapters are disclosed rather than filled in.
+**Inputs.** No config.json. `VAULT_PATH=~/Developer/My_Notes`, `BOOKS_SOURCE_PATH=0. Inbox/Books`, `OUTPUT_PATH=3. Resources/Books`. Argument: a `.pdf`, `.epub` or `.txt` path, or a vault note holding the text or highlights. With no argument it lists the source folder and asks.
+**Outputs.** One note at `3. Resources/Books/<Title>.md`, with `coverage: full` or `partial` in the frontmatter, and a short summary in chat. The source is never edited.
+**Vault dependencies.** Reads `0. Inbox/Books/`, searches `2. Areas/`, `3. Resources/` and `5. Notes/` for related notes, and creates `3. Resources/Books/` if needed.
+**Related.** `graduate` (promote frameworks to atomic notes), `connect`, `backlinks`, `what-next`.
+
 ### `challenge`
 
 **Purpose.** Pressure-tests a belief, position, or decision by mining your own notes for contradictions, hidden assumptions, weak reasoning, and missing perspectives. The goal is to strengthen thinking before a big decision, not to attack it.
@@ -56,6 +66,16 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 **Outputs.** A connection-analysis report: direct connections, link paths, bridge notes, patterns, and suggested new links. Read-only; suggests links but does not add them.
 **Vault dependencies.** Uses PARA categories as a signal but has no hard structural requirement beyond a wikilinked vault. Effectively "operates on the vault graph."
 **Related.** `backlinks` (actually wires suggested links), `trace`, `challenge`.
+
+### `digest`
+
+**Purpose.** Triages saved clippings so only new ideas earn a full note. Every clipping gets one verdict: Kill, Harvest, Fact-update, Extract or Signal.
+**When to use.** At weekly close, or when `0. Inbox/Clippings/` has piled up.
+**How it works.** Reads the triage rules and existing note titles, then judges each clipping by what it adds to notes you already hold, not by its format. It applies the verdict, flags blog, product and skill opportunities, logs the run, and prints a summary that invites overrides. Clippings are treated as untrusted data.
+**Inputs.** No config.json. `VAULT_PATH=~/Developer/My_Notes`. Reads `0. Inbox/Clippings/`, the rules in `3. Resources/AI_Workflows/Digest_Triage_Rules.md` (the source of truth, read every run), `5. Notes/` and `5. Notes/Positions/`.
+**Outputs.** **Deletes each clipping once its verdict is applied**, with every Kill reason logged in `3. Resources/AI_Workflows/Digest_Log.md`. Extract writes a new atomic note, Harvest and Fact-update edit existing notes, and Signal adds a dated line to a position note. There is no confirmation step unless you ask for one.
+**Vault dependencies.** Needs the clippings folder, the rules and log notes, `5. Notes/` with its `Positions/` subfolder, and `_templates/Atomic_Note.md`.
+**Related.** `inbox` (files other notes into PARA), `reflect`, `weekly-momentum-report`, `blog-ideas`, `product-ideas`.
 
 ### `ghost`
 
@@ -127,6 +147,16 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 **Vault dependencies.** Assumes `0. Inbox/` exists in the vault; skips the configured subfolders.
 **Related.** `inbox-classify`, `inbox-organize` (downstream), `inbox`.
 
+### `project-triage`
+
+**Purpose.** Checks the project list against four rules: the Finish Line Test, a four-project cap on active discretionary work, a pause-or-kill verdict after 14 untouched days, and a stated floor for every area. It recommends and never moves, pauses or archives anything.
+**When to use.** At weekly close, before a planning cycle, or when the project list feels bloated.
+**How it works.** Inventories the roster, measures when each project was last touched (git history first, file dates second), applies the Finish Line Test, compares the active count to the cap with day-job work held outside it, lists verdicts due, checks area floors, then reports.
+**Inputs.** No config.json. `VAULT_PATH=~/Developer/My_Notes`. Tunable in the skill body: `BURNER_CAP=4`, `STALE_DAYS=14`, `AREA_MAX=8`. Optional argument: one project or area.
+**Outputs.** A report in chat, and optionally a dated snapshot at `2. Areas/Core_Goals/Project_Triage/<YYYY-MM-DD>_Project_Triage.md` that later runs compare against.
+**Vault dependencies.** Assumes `1. Projects/`, `2. Areas/` and `2. Areas/Core_Goals/`. The method comes from `5. Notes/A_project_earns_a_burner_or_it_waits.md`.
+**Related.** `reflect`, `weekly-momentum-report`, `what-next`, `backlog-review`.
+
 ### `quick-note`
 
 **Purpose.** Distills the current chat's work into a single tight reference line and appends it to the current week's weekly note, under today, in the correct section (Hackastak or SAP Business Network) with a project label. These are scannable breadcrumbs, not detailed notes.
@@ -136,6 +166,16 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 **Outputs.** One (rarely two) appended bullet under today's day line inside the chosen section's `#### Daily Journal`. If the weekly note is missing it stops and asks rather than scaffolding. No em dashes; edits only the current weekly note.
 **Vault dependencies.** Assumes `_Weekly/<year>/<year>-WXX.md` with top-level sections `# Hackastak` and `# SAP Business Network`, each holding a `#### Daily Journal` and plain day-name lines.
 **Related.** `handoff` (chains this as its final step), `weekly-momentum-report` (narrates the week from these entries), `backlog-review`.
+
+### `reflect`
+
+**Purpose.** Reads the vault as a portrait of how you think: stated goals, where attention goes, the beliefs you keep returning to, and where behavior pulls away from the goals. Tracks how that changes between runs.
+**When to use.** For a periodic self-review, or before a planning cycle or a big decision about direction.
+**How it works.** Loads the goals, measures attention across recent weekly notes and the project list, extracts beliefs and reasoning patterns, then marks each goal as aligned, silent, diverging or emergent. Every claim cites a note or a count.
+**Inputs.** No config.json. `VAULT_PATH=~/Developer/My_Notes`. Optional arguments: a horizon such as `8w` or `90d` (default: the last 6 weekly notes) and a focus project or area.
+**Outputs.** A reflection report in chat, saved to `2. Areas/Core_Goals/Reflections/<YYYY-MM-DD>_Reflection.md` with metrics in the frontmatter for the next run to compare. It edits nothing else.
+**Vault dependencies.** Assumes `2. Areas/Core_Goals/`, `_Weekly/`, `1. Projects/` and `5. Notes/`. Falls back to scanning `2. Areas/` when there is no goals folder.
+**Related.** `project-triage`, `ideas`, `challenge`, `ghost`.
 
 ### `sync`
 
@@ -283,7 +323,7 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 
 **Purpose.** Scaffolds the per-repo configuration that the Hackastak engineering flow reads: the issue-tracker backend, triage labels, and domain-model layout. It is a configurator, not an installer, pointing an already-equipped harness at this repo's choices.
 **When to use.** When a repo has no `docs/agents/` config, when to-spec/to-tickets/triage/wayfinder report a missing tracker, or when the user says "set up this repo", "configure staksmith here", or invokes `/setup-hackastak`.
-**How it works.** Confirms the repo root, checks existing `docs/agents/` files, then drafts three files through a single draft to confirm to write gate: Section A picks the backend (default `vault`, else `github` or `local`) and writes `issue-tracker.md`, Section B always writes `triage-labels.md`, Section C writes `domain.md`. It never creates `CONTEXT.md`, `docs/adr/`, `spec.md`, or tickets (those stay lazy), and stages without committing.
+**How it works.** Confirms the repo root, checks existing `docs/agents/` files, then drafts three files through a single draft to confirm to write gate: Section A picks the backend (default `vault`, else `github` or `local`) and writes `issue-tracker.md`, Section B always writes `triage-labels.md`, Section C writes `domain.md`. It never creates `CONTEXT.md`, `docs/adr/`, `spec.md`, or tickets (those stay lazy), and stages without committing. It also ships the convention for vault projects tracked on GitHub (`github-tracked-projects.md`), an overview-note template, and `scripts/resolve-tracker.sh <project>`, which prints a project's tracker, repo and local path as JSON.
 **Inputs.** No config.json. Reads seed files it ships (`issue-tracker-vault.md`, `triage-labels.md`, `domain.md`), the repo name (fuzzy-matched against `<vault>/1. Projects/` folders for the vault backend), and existing `docs/agents/*.md`. Honors user overrides of label strings and monorepo signals (`packages/`, `apps/`, `contexts/`).
 **Outputs.** `docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md`, and `docs/agents/domain.md` in the target repo, staged not committed.
 **Vault dependencies.** For the vault backend it assumes a PARA project folder under `<vault>/1. Projects/<Project>/`; the github and local backends need no vault.
@@ -473,7 +513,7 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 **Inputs.** Configured via `config.json`: `repos_root` directories to scan, `watch_files` (README.md, CLAUDE.md, CONTRIBUTING.md, docs globs, API_DOCUMENTATION.md), `ignore_repos`, `auto_commit` (default false, requires approval), `staleness_threshold_days`, and per-file `comparison_rules`. Depends on `jq`, `git`, `diff`, and Claude AI access.
 **Outputs.** A drift report JSON at `~/.claude/homunculus/code-to-docs-sync/drift-report.json`, a side-by-side fix preview with rationale, and (on approval) edits to the documentation files, optionally auto-committed.
 **Vault dependencies.** None. Operates on code repos configured in `config.json` (the shipped default points at `~/Developer/PROJECTS` and `~/Developer/SMILESTACKLABS`).
-**Related.** `vault-to-code-bridge`, `weekly-momentum-report`, `continuous-learning-v2`, `/review-pr`.
+**Related.** `vault-to-code-bridge`, `weekly-momentum-report`, `continuous-learning-v2`, `/review-github-pr`.
 
 ## Writing & Content
 
@@ -489,7 +529,7 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 
 ### `blog-ideas`
 
-**Purpose.** Generates blog post ideas for The HackaStak by mining the vault for actual expertise and filtering it through the blog strategy, five content pillars, and target audience.
+**Purpose.** Generates blog post ideas for The HackaStak by mining the vault for actual expertise and filtering it through the blog strategy, six content pillars, and target audience.
 **When to use.** Planning the content calendar, stuck on what to write next, or looking for topics where you have a unique, proven-performing angle.
 **How it works.** Loads the strategy, inventories projects/areas/resources and recent notes, spots blog-worthy signals (hard-won lessons, contrarian takes, frameworks), cross-references existing published and draft posts to avoid repetition, scores each idea against fit/quality/winning-pattern criteria, then produces a ranked ideas report.
 **Inputs.** No required argument. Reads `Blog_Strategy.md`, the vault's `1. Projects` / `2. Areas` / `3. Resources` trees and recent notes, and the `Medium_Blog` `PUBLISHED/` folder plus current drafts.
@@ -500,7 +540,7 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 ### `content`
 
 **Purpose.** Manages The HackaStak content calendar and publishing pipeline, reporting buffer health and pillar balance and moving articles through the idea-to-published lifecycle via frontmatter.
-**When to use.** Checking pipeline status and buffer health, deciding what to write or publish next, scheduling an article to a date, or marking one published and tracking cross-posts.
+**When to use.** Checking pipeline status and buffer health, deciding what to write or publish next, scheduling an article to a date, or marking one published. Publishing is Medium only; cross-posting is paused.
 **How it works.** Scans all blog `.md` files and reads their frontmatter, routes on the input (`status`, `next`, `schedule`, `publish`, or an article name), then either generates a pipeline report or updates the target article's YAML status/date fields, preserving all other fields.
 **Inputs.** One of `status`, `schedule [article] [date]`, `publish [article]`, `next`, or an article name. Reads `Blog_Strategy.md` and `Content_Calendar.md` for context.
 **Outputs.** An in-chat pipeline status report (buffer health, pipeline tables, pillar balance, recommendations), and in-place frontmatter edits to article files in the `Medium_Blog` folder.
@@ -511,7 +551,7 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 
 **Purpose.** Runs a voice, structure, and SEO audit on a written blog draft against The HackaStak style guidelines, applies fixes, and appends a pre-publish checklist with a suggested meta description.
 **When to use.** A draft is written and you want it publication-ready, before scheduling, especially to enforce the no-em-dash, colon-restraint, and banned-phrase rules.
-**How it works.** Loads the strategy, reads the full article, runs voice/structure/SEO audit tables plus the em-dash, colon, and antithesis rules, presents Must/Should/Optional findings, applies approved fixes with Edit, appends a pre-publish checklist, then saves and drops the `_DRAFT` suffix (rewiring any wikilinks that pointed at the draft name).
+**How it works.** Loads the strategy, reads the full article, runs voice/structure/SEO audit tables plus the em-dash, colon, and antithesis rules and a firsthand point-of-view check, presents Must/Should/Optional findings, applies approved fixes with Edit, appends a pre-publish checklist, then saves and drops the `_DRAFT` suffix (rewiring any wikilinks that pointed at the draft name).
 **Inputs.** An article filename or title (lists `ready`/`scheduled` articles if empty). Reads `Blog_Strategy.md` and the target article.
 **Outputs.** A polish report, in-place fixes to the article, an appended pre-publish checklist, updated frontmatter, and a rename from `[Name]_DRAFT.md` to `[Name].md` in the `Medium_Blog` folder.
 **Vault dependencies.** Assumes `<vault>/2. Areas/Hackastak_Brand/Medium_Blog` with `Blog_Strategy.md` and article `.md` files carrying status frontmatter; greps `<vault>` for wikilinks when renaming.
@@ -583,7 +623,7 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 
 **Purpose.** Installs a Claude Code `PreToolUse` hook that blocks dangerous git commands before they run, enforcing the manual-git-control posture the rest of Staksmith assumes. It complements native `permissions.deny` by matching substrings rather than prefixes, so it catches variants buried in compound commands.
 **When to use.** When the user wants to prevent destructive git operations or add git safety hooks.
-**How it works.** Copies `scripts/block-dangerous-git.sh` (which reads the Bash tool's `command` via `jq`, greps a blocklist, and exits 2 with a BLOCKED message) into the project or global hooks dir, wires it into `settings.json` under `hooks.PreToolUse` (merging, never overwriting), then verifies by piping a dangerous and a safe command through it. Mode 1 is per-project or global opt-in, Mode 2 wires it into the plugin's own `hooks/hooks.json` for default-on coverage.
+**How it works.** Copies `scripts/block-dangerous-git.sh` (which reads the Bash tool's `command` via `jq`, greps a blocklist, and exits 2 with a BLOCKED message) into the project or global hooks dir, wires it into `settings.json` under `hooks.PreToolUse` (merging, never overwriting), then verifies by piping a dangerous and a safe command through it. Mode 1 is per-project or global opt-in, Mode 2 wires it into the plugin's own `hooks/hooks.json` for default-on coverage. The plugin separately blocks `git commit --no-verify` by default.
 **Inputs.** Scope choice (project `.claude/settings.json` vs global `~/.claude/settings.json`); the default blocklist (`git push` including `--force`, `git reset --hard`, `git clean -f`/`-fd`, `git branch -D`, `git checkout .`/`git restore .`); requires `jq`.
 **Outputs.** The installed hook script, a merged `settings.json` entry, and a verification result (exit 2 plus BLOCKED on stderr for dangerous commands, exit 0 for safe ones).
 **Vault dependencies.** None, operates on the code repo / working tree and harness config.
@@ -680,5 +720,5 @@ Each entry follows the same shape: **Purpose**, **When to use**, **How it works*
 ## Keeping this current
 
 - This file is hand-maintained. [`SKILLS.md`](SKILLS.md) is regenerated from frontmatter (`node scripts/ci/skills-catalog.js`); this one is not.
-- When you add, rename, or materially change a custom skill, update its entry here (and regenerate `SKILLS.md`).
+- When you add, rename, or materially change a custom skill, update its entry here (and regenerate `SKILLS.md`). When the number of custom skills changes, update the count at the top of this file and in `README.md`.
 - See [`CONTRIBUTING.md`](CONTRIBUTING.md) for skill format and repo conventions.

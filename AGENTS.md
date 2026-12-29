@@ -15,7 +15,7 @@ This is a **production-ready AI coding plugin** providing specialized agents, sk
 | Agent | Purpose | When to Use |
 |-------|---------|-------------|
 | planner | Implementation planning | Complex features, refactoring |
-| architect | Read-only architecture review | Fan-out review. Design goes to the `/architect` skill |
+| architect | Read-only architecture review | Fan-out review. Design goes to the `codebase-design` skill |
 | tdd-guide | Test-driven development | New features, bug fixes |
 | code-reviewer | Code quality and maintainability | After writing/modifying code |
 | security-reviewer | Vulnerability detection | Before commits, sensitive code |
@@ -32,6 +32,10 @@ This is a **production-ready AI coding plugin** providing specialized agents, sk
 | harness-optimizer | Harness config tuning | Reliability, cost, throughput |
 | rust-reviewer | Rust code review | Rust projects |
 | rust-build-resolver | Rust build errors | Rust build failures |
+| cpp-reviewer | C++ code review | C++ projects |
+| cpp-build-resolver | C++ build, CMake, and linker errors | C++ build failures |
+| performance-reviewer | Latency, throughput, memory, scalability | Hot paths, slow code, scaling concerns |
+| docs-lookup | Library and API docs via Context7 | Setup and API questions |
 
 ## Agent Orchestration
 
@@ -39,7 +43,7 @@ Use agents proactively without user prompt:
 - Complex feature requests → **planner**
 - Code just written/modified → **code-reviewer**
 - Bug fix or new feature → **tdd-guide**
-- Architectural decision → **`/architect` skill** (the `architect` agent only reviews)
+- Architectural decision → **`codebase-design` skill** (the `architect` agent only reviews)
 - Security-sensitive code → **security-reviewer**
 - Multi-channel communication triage → **chief-of-staff**
 - Autonomous loops / loop monitoring → **loop-operator**
@@ -113,7 +117,7 @@ Troubleshoot failures: check test isolation → verify mocks → fix implementat
 
 ## Git Workflow
 
-**Commit format:** `<type>: <description>` — Types: feat, fix, refactor, docs, test, chore, perf, ci
+**Commit format:** `<type>: <description>` — Types: feat, fix, refactor, docs, style, test, chore, perf, ci, build, revert
 
 **PR workflow:** Analyze full commit history → draft comprehensive summary → include test plan → push with `-u` flag.
 
@@ -140,6 +144,8 @@ commands/        — Slash commands
 hooks/           — Trigger-based automations
 rules/           — Always-follow guidelines (common + per-language)
 scripts/         — Cross-platform Node.js utilities
+manifests/       — Selective-install profiles, modules, and components
+schemas/         — JSON Schemas for hooks, manifests, and state
 mcp-configs/     — MCP server configurations
 tests/           — Test suite
 ```

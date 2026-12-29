@@ -24,9 +24,7 @@ These are practical starting points and can be adjusted for partnership scope.
 
 Metrics shared monthly can include:
 
-- npm downloads (`staksmith`)
 - Repository adoption (stars, forks, contributors)
-- GitHub App install trend
 - Release cadence and reliability milestones
 
 For exact command snippets and a repeatable pull process, see [`docs/business/metrics-and-sponsorship.md`](docs/business/metrics-and-sponsorship.md).
@@ -40,4 +38,3 @@ For exact command snippets and a repeatable pull process, see [`docs/business/me
 ## Sponsor Here
 
 - GitHub Sponsors: [https://github.com/sponsors/hackastak](https://github.com/sponsors/hackastak)
-- Project site: [https://staksmith.tools](https://staksmith.tools)

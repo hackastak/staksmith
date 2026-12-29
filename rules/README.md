@@ -7,6 +7,7 @@ Rules are organized into a **common** layer plus **language-specific** directori
 rules/
 ├── common/          # Language-agnostic principles (always install)
 │   ├── coding-style.md
+│   ├── development-workflow.md
 │   ├── git-workflow.md
 │   ├── testing.md
 │   ├── performance.md
@@ -18,7 +19,8 @@ rules/
 ├── python/          # Python specific
 ├── golang/          # Go specific
 ├── swift/           # Swift specific
-└── php/             # PHP specific
+├── php/             # PHP specific
+└── cpp/             # C++ specific (manual install only)
 ```
 
 - **common/** contains universal principles — no language-specific code examples.
@@ -58,8 +60,7 @@ cp -r rules/python ~/.claude/rules/python
 cp -r rules/golang ~/.claude/rules/golang
 cp -r rules/swift ~/.claude/rules/swift
 cp -r rules/php ~/.claude/rules/php
-
-# Attention ! ! ! Configure according to your actual project requirements; the configuration here is for reference only.
+cp -r rules/cpp ~/.claude/rules/cpp
 ```
 
 ## Rules vs Skills
@@ -85,13 +86,14 @@ To add support for a new language (e.g., `rust/`):
    > This file extends [common/xxx.md](../common/xxx.md) with <Language> specific content.
    ```
 4. Reference existing skills if available, or create new ones under `skills/`.
+5. To make it selectable with `./install.sh <language>`, add it to `LEGACY_LANGUAGE_ALIAS_TO_CANONICAL` and the maps beside it in `scripts/lib/install-manifests.js`.
 
 ## Rule Priority
 
 When language-specific rules and common rules conflict, **language-specific rules take precedence** (specific overrides general). This follows the standard layered configuration pattern (similar to CSS specificity or `.gitignore` precedence).
 
 - `rules/common/` defines universal defaults applicable to all projects.
-- `rules/golang/`, `rules/python/`, `rules/swift/`, `rules/php/`, `rules/typescript/`, etc. override those defaults where language idioms differ.
+- `rules/golang/`, `rules/python/`, `rules/swift/`, `rules/php/`, `rules/cpp/`, `rules/typescript/`, etc. override those defaults where language idioms differ.
 
 ### Example
 

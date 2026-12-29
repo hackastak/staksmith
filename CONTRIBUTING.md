@@ -12,7 +12,7 @@ Thanks for wanting to contribute! This repo is a community resource for Claude C
 - [Contributing Hooks](#contributing-hooks)
 - [Contributing Commands](#contributing-commands)
 - [MCP and documentation (e.g. Context7)](#mcp-and-documentation-eg-context7)
-- [Cross-Harness and Translations](#cross-harness-and-translations)
+- [Cross-Harness Skill Subsets](#cross-harness-skill-subsets)
 - [Pull Request Process](#pull-request-process)
 
 ---
@@ -56,7 +56,7 @@ gh repo fork hackastak/staksmith --clone
 cd staksmith
 
 # 2. Create a branch
-git checkout -b feat/my-contribution
+git checkout -b feat/<issue#>-my-contribution
 
 # 3. Add your contribution (see sections below)
 
@@ -65,7 +65,7 @@ cp -r skills/my-skill ~/.claude/skills/  # for skills
 # Then test with Claude Code
 
 # 5. Submit PR
-git add . && git commit -m "feat: add my-skill" && git push -u origin feat/my-contribution
+git add . && git commit -m "feat: add my-skill" && git push -u origin feat/<issue#>-my-contribution
 ```
 
 ---
@@ -75,7 +75,7 @@ git add . && git commit -m "feat: add my-skill" && git push -u origin feat/my-co
 The repo ships a Node test suite covering scripts, hooks, libraries, and CI validators. It runs on plain Node, no extra setup.
 
 ```bash
-# Full check (frontmatter/format validators + catalog check + unit tests) — this is what CI runs
+# Full check (format validators + command parity + catalog check + unit tests)
 npm test
 
 # Just the unit tests
@@ -92,7 +92,7 @@ npm run coverage
 npm run lint
 ```
 
-`npm test` also runs the skill/command/agent/hook validators and the personal-path check, so a green run means your frontmatter and formatting are valid too. Keep the suite green before opening a PR, and note that it passes in the "Testing" field of the PR description.
+`npm test` also runs the skill/command/agent/hook validators and the personal-path check, so a green run covers more than the unit tests. There is no hosted CI: run `npm test` and `npm run lint` yourself before opening a PR, and tick both in the PR checklist.
 
 ---
 
@@ -100,7 +100,7 @@ npm run lint
 
 Skills are knowledge modules that Claude Code loads based on context.
 
-> **Every skill needs a matching slash command.** In Claude Code skills auto-activate, but in OpenCode a skill is only loaded as passive context and can't be invoked on demand — a same-named command is the portable way to invoke it in either harness. After adding or renaming a skill, run `npm run generate:commands` to create the matching command in both `commands/` (Claude Code) and `.opencode/commands/` + `.opencode/opencode.json` (OpenCode), then commit the generated files. The generator never overwrites hand-authored commands. `npm test` runs `generate-commands.js --check` and fails if any skill is missing its command.
+> **Every skill needs a matching slash command.** In Claude Code skills auto-activate, but in OpenCode a skill is only loaded as passive context and can't be invoked on demand — a same-named command is the portable way to invoke it in either harness. After adding or renaming a skill, run `npm run generate:commands` to create the matching command in both `commands/` (Claude Code) and `.opencode/commands/` + `.opencode/opencode.json` (OpenCode), then commit the generated files. The generator never overwrites hand-authored commands. `npm test` runs `generate-commands.js --check` and fails if any skill is missing its command. Then run `node scripts/ci/skills-catalog.js` to refresh `SKILLS.md`, and add the skill to `skills/README.md`.
 
 ### Directory Structure
 
@@ -116,6 +116,7 @@ skills/
 ---
 name: your-skill-name
 description: Brief description shown in skill list
+category: "Workflow & Meta"   # required by the SKILLS.md catalog, reuse an existing category
 origin: staksmith
 ---
 
@@ -254,7 +255,9 @@ hooks/hooks.json
 | `PreToolUse` | Before tool runs | Validate, warn, block |
 | `PostToolUse` | After tool runs | Format, check, notify |
 | `SessionStart` | Session begins | Load context |
-| `Stop` | Session ends | Cleanup, audit |
+| `Stop` | After each response | Cleanup, audit |
+| `PreCompact` | Before context compaction | Save state |
+| `SessionEnd` | Session ends | Final cleanup |
 
 ### Hook Format
 
@@ -263,11 +266,11 @@ hooks/hooks.json
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "tool == \"Bash\" && tool_input.command matches \"rm -rf /\"",
+        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "echo '[Hook] BLOCKED: Dangerous command' && exit 1"
+            "command": "jq -r '.tool_input.command' | grep -q 'rm -rf /' && { echo '[Hook] BLOCKED: Dangerous command' >&2; exit 2; }; exit 0"
           }
         ],
         "description": "Block dangerous rm commands"
@@ -279,41 +282,38 @@ hooks/hooks.json
 
 ### Matcher Syntax
 
-```javascript
-// Match specific tools
-tool == "Bash"
-tool == "Edit"
-tool == "Write"
+The matcher selects tools by name only:
 
-// Match input patterns
-tool_input.command matches "npm install"
-tool_input.file_path matches "\\.tsx?$"
-
-// Combine conditions
-tool == "Bash" && tool_input.command matches "git push"
+```text
+Bash              one tool
+Edit|Write        either tool
+mcp__memory__.*   regular expression
+*                 every tool
 ```
+
+To filter on the command or file path, read the JSON on stdin inside the hook (`.tool_input.command`, `.tool_input.file_path`).
 
 ### Hook Examples
 
 ```json
 // Block dev servers outside tmux
 {
-  "matcher": "tool == \"Bash\" && tool_input.command matches \"npm run dev\"",
-  "hooks": [{"type": "command", "command": "echo 'Use tmux for dev servers' && exit 1"}],
+  "matcher": "Bash",
+  "hooks": [{"type": "command", "command": "jq -r '.tool_input.command' | grep -q 'npm run dev' && { echo 'Use tmux for dev servers' >&2; exit 2; }; exit 0"}],
   "description": "Ensure dev servers run in tmux"
 }
 
 // Auto-format after editing TypeScript
 {
-  "matcher": "tool == \"Edit\" && tool_input.file_path matches \"\\.tsx?$\"",
-  "hooks": [{"type": "command", "command": "npx prettier --write \"$file_path\""}],
+  "matcher": "Edit",
+  "hooks": [{"type": "command", "command": "f=$(jq -r '.tool_input.file_path'); case \"$f\" in *.ts|*.tsx) npx prettier --write \"$f\";; esac"}],
   "description": "Format TypeScript files after edit"
 }
 
 // Warn before git push
 {
-  "matcher": "tool == \"Bash\" && tool_input.command matches \"git push\"",
-  "hooks": [{"type": "command", "command": "echo '[Hook] Review changes before pushing'"}],
+  "matcher": "Bash",
+  "hooks": [{"type": "command", "command": "jq -r '.tool_input.command' | grep -q 'git push' && echo '[Hook] Review changes before pushing' >&2; exit 0"}],
   "description": "Reminder to review before push"
 }
 ```
@@ -322,7 +322,7 @@ tool == "Bash" && tool_input.command matches "git push"
 
 - [ ] Matcher is specific (not overly broad)
 - [ ] Includes clear error/info messages
-- [ ] Uses correct exit codes (`exit 1` blocks, `exit 0` allows)
+- [ ] Uses correct exit codes (`exit 2` blocks, `exit 0` allows, any other code is a non-blocking error)
 - [ ] Tested thoroughly
 - [ ] Has description
 
@@ -372,7 +372,7 @@ What the user receives.
 
 | Command | Purpose |
 |---------|---------|
-| `commit.md` | Create git commits |
+| `plan.md` | Implementation planning |
 | `tdd.md` | TDD workflow |
 | `e2e.md` | E2E testing |
 
@@ -401,26 +401,20 @@ Skills and agents can use **MCP (Model Context Protocol)** tools to pull in up-t
 
 ---
 
-## Cross-Harness and Translations
-
-### Skill subsets (Codex and Cursor)
+## Cross-Harness Skill Subsets
 
 staksmith ships skill subsets for other harnesses:
 
-- **Codex:** `.agents/skills/` — skills listed in `agents/openai.yaml` are loaded by Codex.
+- **Codex:** `.agents/skills/` — Codex loads each skill directory here. Interface metadata lives in the skill's own `agents/openai.yaml`.
 - **Cursor:** `.cursor/skills/` — a subset of skills is bundled for Cursor.
 
 When you **add a new skill** that should be available on Codex or Cursor:
 
 1. Add the skill under `skills/your-skill-name/` as usual.
-2. If it should be available on **Codex**, add it to `.agents/skills/` (copy the skill directory or add a reference) and ensure it is referenced in `agents/openai.yaml` if required.
+2. If it should be available on **Codex**, add it to `.agents/skills/` (copy the skill directory), give it an `agents/openai.yaml`, and list it in `.codex/AGENTS.md`.
 3. If it should be available on **Cursor**, add it under `.cursor/skills/` per Cursor's layout.
 
 Check existing skills in those directories for the expected structure. Keeping these subsets in sync is manual; mention in your PR if you updated them.
-
-### Translations
-
-Translations live under `docs/` (e.g. `docs/zh-CN`, `docs/zh-TW`, `docs/ja-JP`). If you change agents, commands, or skills that are translated, consider updating the corresponding translation files or opening an issue so maintainers or translators can update them.
 
 ---
 
@@ -428,35 +422,19 @@ Translations live under `docs/` (e.g. `docs/zh-CN`, `docs/zh-TW`, `docs/ja-JP`).
 
 ### 1. PR Title Format
 
+Same as a commit message: one line, `type: lower-case summary`, no scope.
+
 ```
-feat(skills): add rust-patterns skill
-feat(agents): add api-designer agent
-feat(hooks): add auto-format hook
-fix(skills): update React patterns
+feat: add rust-patterns skill
+fix: update React patterns
 docs: improve contributing guide
 ```
 
+Types: `feat`, `fix`, `refactor`, `docs`, `style`, `test`, `chore`, `perf`, `ci`, `build`, `revert`.
+
 ### 2. PR Description
 
-```markdown
-## Summary
-What you're adding and why.
-
-## Type
-- [ ] Skill
-- [ ] Agent
-- [ ] Hook
-- [ ] Command
-
-## Testing
-How you tested this.
-
-## Checklist
-- [ ] Follows format guidelines
-- [ ] Tested with Claude Code
-- [ ] No sensitive info (API keys, paths)
-- [ ] Clear descriptions
-```
+GitHub fills in [the template](.github/PULL_REQUEST_TEMPLATE.md): the issue it closes (`Closes #<n>`), a summary, and a checklist. If users will notice the change, add a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
 
 ### 3. Review Process
 

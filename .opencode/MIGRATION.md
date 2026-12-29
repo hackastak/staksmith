@@ -4,7 +4,7 @@ This guide helps you migrate from Claude Code to OpenCode while using the staksm
 
 ## Overview
 
-OpenCode is an alternative CLI for AI-assisted development that supports **all** the same features as Claude Code, with some differences in configuration format.
+OpenCode is an alternative CLI for AI-assisted development that supports most of the same features as Claude Code, with some differences in configuration format.
 
 ## Key Differences
 
@@ -14,13 +14,13 @@ OpenCode is an alternative CLI for AI-assisted development that supports **all**
 | Agents | Markdown frontmatter | JSON object | Full parity |
 | Commands | `commands/*.md` | `command` object or `.md` files | Full parity |
 | Skills | `skills/*/SKILL.md` | `instructions` array | Loaded as context |
-| **Hooks** | `hooks.json` (3 phases) | **Plugin system (20+ events)** | **Full parity + more!** |
+| **Hooks** | `hooks.json` | **Plugin system (20+ events)** | Main hooks are ported, see below |
 | Rules | `rules/*.md` | `instructions` array | Consolidated or separate |
 | MCP | Full support | Full support | Full parity |
 
 ## Hook Migration
 
-**OpenCode fully supports hooks** via its plugin system, which is actually MORE sophisticated than Claude Code with 20+ event types.
+**OpenCode supports hooks** via its plugin system, with 20+ event types.
 
 ### Hook Event Mapping
 
@@ -43,10 +43,10 @@ OpenCode is an alternative CLI for AI-assisted development that supports **all**
 ```json
 {
   "PostToolUse": [{
-    "matcher": "tool == \"Edit\" && tool_input.file_path matches \"\\\\.(ts|tsx|js|jsx)$\"",
+    "matcher": "Edit",
     "hooks": [{
       "type": "command",
-      "command": "prettier --write \"$file_path\""
+      "command": "jq -r '.tool_input.file_path' | grep -E '\\.(ts|tsx|js|jsx)$' | xargs prettier --write"
     }]
   }]
 }
@@ -75,7 +75,8 @@ The staksmith OpenCode configuration includes translated hooks:
 | TypeScript check | `tool.execute.after` | Run tsc after editing .ts files |
 | console.log warning | `file.edited` | Warn about console.log statements |
 | Session notification | `session.idle` | Notify when task completes |
-| Security check | `tool.execute.before` | Check for secrets before commit |
+| PR logger | `tool.execute.after` | Log the PR URL after `gh pr create` |
+| Doc file warning | `tool.execute.before` | Warn about non-standard doc files |
 
 ## Migration Steps
 
@@ -101,13 +102,16 @@ The `.opencode/` directory in this repository contains the translated configurat
 ├── tools/                     # Custom tools
 │   ├── run-tests.ts           # Run test suite
 │   ├── check-coverage.ts      # Check coverage
-│   └── security-audit.ts      # npm audit wrapper
-├── commands/                  # All 23 commands (markdown)
+│   ├── security-audit.ts      # Dependency, secret, and common-issue scan
+│   ├── format-code.ts         # Detect the formatter for a file
+│   ├── lint-check.ts          # Detect the linter for a path
+│   └── git-summary.ts         # Branch, status, and recent commits
+├── commands/                  # Slash commands (markdown), one per skill plus workflows
 │   ├── plan.md
 │   ├── tdd.md
-│   └── ... (21 more)
+│   └── ...
 ├── prompts/
-│   └── agents/                # Agent prompt files (12)
+│   └── agents/                # Agent prompt files
 ├── instructions/
 │   └── INSTRUCTIONS.md        # Consolidated rules
 ├── package.json               # For npm distribution
@@ -230,7 +234,7 @@ Create a detailed implementation plan for: $ARGUMENTS
 
 ## Available Commands
 
-After migration, ALL 23 commands are available:
+Every skill has a same-named command (see [`SKILLS.md`](../SKILLS.md)). These are the main workflow commands:
 
 | Command | Description |
 |---------|-------------|
@@ -266,7 +270,7 @@ After migration, ALL 23 commands are available:
 | Agent | Description |
 |-------|-------------|
 | `planner` | Implementation planning |
-| `architect` | System design |
+| `architect` | Read-only architecture review |
 | `code-reviewer` | Code review |
 | `security-reviewer` | Security analysis |
 | `tdd-guide` | Test-driven development |
@@ -284,7 +288,7 @@ After migration, ALL 23 commands are available:
 
 The `.opencode/` directory contains everything pre-configured.
 
-### Option 2: Install as npm Package
+### Option 2: Install as npm Package (not published yet)
 
 ```bash
 npm install staksmith
@@ -353,13 +357,13 @@ If you need to switch back:
 
 | Feature | Claude Code | OpenCode | Status |
 |---------|-------------|----------|--------|
-| Agents | ✅ 12 agents | ✅ 12 agents | **Full parity** |
-| Commands | ✅ 23 commands | ✅ 23 commands | **Full parity** |
-| Skills | ✅ 16 skills | ✅ 16 skills | **Full parity** |
-| Hooks | ✅ 3 phases | ✅ 20+ events | **OpenCode has MORE** |
-| Rules | ✅ 8 rules | ✅ 8 rules | **Full parity** |
-| MCP Servers | ✅ Full | ✅ Full | **Full parity** |
-| Custom Tools | ✅ Via hooks | ✅ Native support | **OpenCode is better** |
+| Agents | All agents in `agents/` | The core agents listed above | Partial: C++, Python, Rust, performance and operator agents are not configured |
+| Commands | All of `commands/` | One per skill plus the main workflows | Partial: some hand-written commands, such as `/python-review` and `/statusline`, are Claude Code only |
+| Skills | Auto-activate | A core set is loaded as instructions, the rest run by command | Different loading |
+| Hooks | `hooks/hooks.json` | `plugins/staksmith-hooks.ts` | Partial: no commit bypass block, quality gate, or cost tracker |
+| Rules | `rules/` | Consolidated in `instructions/INSTRUCTIONS.md` | Condensed |
+| MCP Servers | Supported | Supported | Parity |
+| Custom Tools | Via hooks | Native, in `tools/` | OpenCode only |
 
 ## Feedback
 

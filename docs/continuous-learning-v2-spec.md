@@ -8,7 +8,8 @@ This document captures the v2 continuous-learning architecture:
 4. Evolution of instincts into reusable skills/commands
 
 Primary implementation lives in:
-- `skills/continuous-learning-v2/`
-- `scripts/hooks/`
+- `skills/continuous-learning-v2/` (observation hook in `hooks/observe.sh`, background observer in `agents/`, instinct CLI in `scripts/`)
 
-Use this file as the stable reference path for docs and translations.
+Observation capture is opt-in. Since 1.0.6 the plugin no longer registers the observe hooks, so follow the hook setup in the skill's `SKILL.md` to turn it on.
+
+Use this file as the stable reference path for docs.

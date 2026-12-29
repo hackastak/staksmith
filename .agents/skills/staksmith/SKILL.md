@@ -6,12 +6,12 @@ description: "Core Staksmith development agent suite"
 
 Use this skill when working inside the `staksmith` repository and you need repo-specific guidance instead of generic coding advice.
 
-Optional companion instincts live at `.Codex/homunculus/instincts/inherited/staksmith-instincts.yaml` for teams using `continuous-learning-v2`.
+Optional companion instincts live at `.claude/homunculus/instincts/inherited/staksmith-instincts.yaml` for teams using `continuous-learning-v2`.
 
 ## When to Use
 
 Activate this skill when the task touches one or more of these areas:
-- cross-platform parity across Codex, Cursor, Codex, and OpenCode
+- cross-platform parity across Claude Code, Cursor, Codex, and OpenCode
 - hook scripts, hook docs, or hook tests
 - skills, commands, agents, or rules that must stay synchronized across surfaces
 - release work such as version bumps, changelog updates, or plugin metadata updates
@@ -37,7 +37,7 @@ Typical mirror targets:
 - `.opencode/`
 - `.agents/`
 
-Do not assume every `.Codex/` artifact needs a cross-platform copy. Only mirror files that are part of the shipped multi-platform surface.
+Do not assume every `.claude/` artifact needs a cross-platform copy. Only mirror files that are part of the shipped multi-platform surface.
 
 ### 3. Update hooks with tests and docs together
 
@@ -51,9 +51,10 @@ When changing hook behavior:
 
 When preparing a release, verify the same version is reflected anywhere it is surfaced:
 - `package.json`
-- `.Codex-plugin/plugin.json`
-- `.Codex-plugin/marketplace.json`
+- `.claude-plugin/plugin.json`
+- `.claude-plugin/marketplace.json`
 - `.opencode/package.json`
+- `.opencode/index.ts` (the `VERSION` constant)
 - release notes or changelog entries when the release process expects them
 
 ### 5. Be explicit about continuous-learning changes

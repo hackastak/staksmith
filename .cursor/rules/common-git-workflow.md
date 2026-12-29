@@ -11,7 +11,7 @@ alwaysApply: true
 <optional body>
 ```
 
-Types: feat, fix, refactor, docs, test, chore, perf, ci
+Types: feat, fix, refactor, docs, style, test, chore, perf, ci, build, revert
 
 Note: Attribution disabled globally via ~/.claude/settings.json.
 
