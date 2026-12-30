@@ -72,7 +72,7 @@ console.log();
 if (skips.length > 0) console.log(`Skipping ${allTestFiles.length - testFiles.length} of ${allTestFiles.length} test files: ${skips.join(', ')}\n`);
 
 if (testFiles.length === 0) {
-  console.log(`✗ No test files matched ${TEST_GLOB}`);
+  console.log(allTestFiles.length > 0 ? '✗ All test files were skipped' : `✗ No test files matched ${TEST_GLOB}`);
   process.exit(1);
 }
 

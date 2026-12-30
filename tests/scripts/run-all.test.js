@@ -26,16 +26,30 @@ function test(name, fn) {
   }
 }
 
+const hasTestFile = dir => fs.readdirSync(dir, { withFileTypes: true }).some(entry =>
+  entry.isDirectory() ? hasTestFile(path.join(dir, entry.name)) : entry.name.endsWith('.test.js')
+);
+
+const testSubdirSkips = () => fs.readdirSync(testsDir, { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && hasTestFile(path.join(testsDir, entry.name)))
+  .map(entry => `--skip=${entry.name}/`);
+
 console.log('\n=== Testing run-all.js ===\n');
 
 test('--skip leaves out the matching files and runs the rest', () => {
-  const others = fs.readdirSync(testsDir, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && fs.readdirSync(path.join(testsDir, entry.name), { recursive: true }).some(file => file.endsWith('.test.js')))
-    .map(entry => `--skip=${entry.name}/`);
-  const result = runAll(...others, '--skip=opencode');
+  const result = runAll(...testSubdirSkips(), '--skip=opencode');
   assert.strictEqual(result.status, 0, result.stderr);
   assert.match(result.stdout, /Running codex-config\.test\.js/);
   assert.doesNotMatch(result.stdout, /Running (opencode-config|scripts\/)/);
+});
+
+test('skipping every test file reports that all test files were skipped', () => {
+  const topLevel = fs.readdirSync(testsDir, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.test.js'))
+    .map(entry => `--skip=${entry.name}`);
+  const result = runAll(...testSubdirSkips(), ...topLevel);
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stdout, /All test files were skipped/);
 });
 
 test('a --skip that matches nothing is an error', () => {

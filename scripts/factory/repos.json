@@ -22,7 +22,7 @@
     "github": "hackastak/staksmith",
     "setup": [["npm", "ci"]],
     "gate": [["npm", "run", "lint"], ["npm", "test", "--", "--skip=factory/", "--skip=commit-scan/"]],
-    "protected": ["**/package.json", "**/package-lock.json", "**/.npmrc", "eslint.config.*", ".markdownlint*", "commitlint.config.*", "tests/run-all.js", "scripts/ci/**", "scripts/factory/**", "scripts/commit-scan/**", "scripts/lib/match-glob.js"],
+    "protected": ["**/package.json", "**/package-lock.json", "**/.npmrc", "eslint.config.*", ".markdownlint*", "commitlint.config.*", "tests/run-all.js", "tests/factory/**", "tests/commit-scan/**", "scripts/ci/**", "scripts/factory/**", "scripts/commit-scan/**", "scripts/lib/match-glob.js"],
     "tests": ["tests/**"]
   }
 }

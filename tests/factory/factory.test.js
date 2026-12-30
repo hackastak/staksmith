@@ -1047,8 +1047,13 @@ test('a staksmith job cannot change the code whose tests its checks skip', () =>
   const { loadRepo } = require('../../scripts/factory/config');
   const { protectedChanges } = require('../../scripts/factory/pipeline');
   const repo = loadRepo('staksmith', {});
-  const changed = file => protectedChanges([{ path: file, status: 'M' }], repo).length > 0;
+  const changed = (file, status = 'M', addsOnly = false) => protectedChanges([{ path: file, status, addsOnly }], repo).length > 0;
   for (const file of ['scripts/factory/pipeline.js', 'scripts/commit-scan/scan.js', 'scripts/lib/match-glob.js', 'scripts/ci/catalog.js', 'tests/run-all.js', 'package.json']) assert.ok(changed(file), file);
+  for (const file of ['tests/factory/factory.test.js', 'tests/commit-scan/commit-scan.test.js']) {
+    assert.ok(changed(file, 'A'), `add ${file}`);
+    assert.ok(changed(file, 'M', true), `append ${file}`);
+  }
+  assert.ok(!changed('tests/lib/new.test.js', 'A'));
   assert.ok(!changed('skills/handoff/SKILL.md'));
 });
 
