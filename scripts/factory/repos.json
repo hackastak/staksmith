@@ -16,5 +16,13 @@
     "gateWithLocalhost": [["pnpm", "build"]],
     "protected": ["**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "**/.npmrc", "**/.pnpmfile.*", "**/tsconfig*.json", "eslint.config.*", "vitest.*", "vite.config.*", "next.config.*", "postcss.config.*"],
     "tests": ["**/*.test.*", "**/*.spec.*", "**/__snapshots__/**"]
+  },
+  "staksmith": {
+    "path": "~/Developer/staksmith",
+    "github": "hackastak/staksmith",
+    "setup": [["npm", "ci"]],
+    "gate": [["npm", "run", "lint"], ["npm", "test", "--", "--skip=factory/", "--skip=commit-scan/"]],
+    "protected": ["**/package.json", "**/package-lock.json", "**/.npmrc", "eslint.config.*", ".markdownlint*", "commitlint.config.*", "tests/run-all.js", "scripts/ci/**", "scripts/factory/**", "scripts/commit-scan/**", "scripts/lib/match-glob.js"],
+    "tests": ["tests/**"]
   }
 }

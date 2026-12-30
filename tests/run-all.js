@@ -2,7 +2,10 @@
 /**
  * Run all tests
  *
- * Usage: node tests/run-all.js
+ * Usage: node tests/run-all.js [--skip=<path>]...
+ *
+ * `--skip` leaves out the test files whose path inside tests/ starts with <path>.
+ * One that matches nothing is an error, so a renamed folder can't go unnoticed.
  */
 
 const { spawnSync } = require('child_process');
@@ -43,7 +46,21 @@ function discoverTestFiles() {
     .sort();
 }
 
-const testFiles = discoverTestFiles();
+const args = process.argv.slice(2);
+const skips = args.map(arg => /^--skip=(.+)$/.exec(arg)?.[1]);
+if (skips.includes(undefined)) {
+  console.error('usage: node tests/run-all.js [--skip=<path>]...');
+  process.exit(2);
+}
+
+const isSkippedBy = (file, skip) => file.split(path.sep).join('/').startsWith(skip);
+const allTestFiles = discoverTestFiles();
+const unmatched = skips.filter(skip => !allTestFiles.some(file => isSkippedBy(file, skip)));
+if (unmatched.length > 0) {
+  console.error(`no test files match: ${unmatched.join(', ')}`);
+  process.exit(2);
+}
+const testFiles = allTestFiles.filter(file => !skips.some(skip => isSkippedBy(file, skip)));
 
 const BOX_W = 58; // inner width between ║ delimiters
 const boxLine = s => `║${s.padEnd(BOX_W)}║`;
@@ -52,6 +69,7 @@ console.log('╔' + '═'.repeat(BOX_W) + '╗');
 console.log(boxLine('           staksmith - Test Suite'));
 console.log('╚' + '═'.repeat(BOX_W) + '╝');
 console.log();
+if (skips.length > 0) console.log(`Skipping ${allTestFiles.length - testFiles.length} of ${allTestFiles.length} test files: ${skips.join(', ')}\n`);
 
 if (testFiles.length === 0) {
   console.log(`✗ No test files matched ${TEST_GLOB}`);
