@@ -439,7 +439,9 @@ node scripts/factory/factory.js status        # jobs with stage, outcome, estima
 node scripts/factory/factory.js clean         # remove stopped jobs' worktrees, keeping their diffs
 ```
 
-Repos are listed in `scripts/factory/repos.json` (or the file named by `FACTORY_CONFIG`). A live
+Repos are listed in `scripts/factory/repos.json` (or the file named by `FACTORY_CONFIG`). The entry
+for this repo skips the factory and commit-scan tests, which can't run well inside the factory's own
+sandbox, and doesn't let a job change the code they cover. A live
 run needs the issue's `factory` label, whoever wrote it, and refuses an issue that already has a
 factory branch or an open PR. A live job that stops for a person labels the issue `needs-human`
 without commenting. The commit scan needs `gitleaks` and your blocklist, as described above.

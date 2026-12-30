@@ -1040,7 +1040,21 @@ test('status lists jobs and flags interrupted ones', () => {
 
 test('the shipped repo config is valid', () => {
   const { loadRepo } = require('../../scripts/factory/config');
-  for (const name of ['Hackatrak', 'hackafolio']) assert.ok(loadRepo(name, {}).gate.length > 0);
+  for (const name of ['Hackatrak', 'hackafolio', 'staksmith']) assert.ok(loadRepo(name, {}).gate.length > 0);
+});
+
+test('a staksmith job cannot change the code whose tests its checks skip', () => {
+  const { loadRepo } = require('../../scripts/factory/config');
+  const { protectedChanges } = require('../../scripts/factory/pipeline');
+  const repo = loadRepo('staksmith', {});
+  const changed = (file, status = 'M', addsOnly = false) => protectedChanges([{ path: file, status, addsOnly }], repo).length > 0;
+  for (const file of ['scripts/factory/pipeline.js', 'scripts/commit-scan/scan.js', 'scripts/lib/match-glob.js', 'scripts/ci/catalog.js', 'tests/run-all.js', 'package.json']) assert.ok(changed(file), file);
+  for (const file of ['tests/factory/factory.test.js', 'tests/commit-scan/commit-scan.test.js']) {
+    assert.ok(changed(file, 'A'), `add ${file}`);
+    assert.ok(changed(file, 'M', true), `append ${file}`);
+  }
+  assert.ok(!changed('tests/lib/new.test.js', 'A'));
+  assert.ok(!changed('skills/handoff/SKILL.md'));
 });
 
 fs.rmSync(root, { recursive: true, force: true });
