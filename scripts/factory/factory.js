@@ -3,13 +3,16 @@
  * factory - turn a GitHub issue into a tested, reviewed change.
  *
  * Usage:
- *   node scripts/factory/factory.js run <repo> <issue> --dry-run
+ *   node scripts/factory/factory.js run <repo> <issue> [--dry-run]
  *   node scripts/factory/factory.js status [--json]
  *   node scripts/factory/factory.js clean
  *
- * Only dry runs exist so far: the job stops with a proposed commit message, PR
- * text and diff. It never commits, pushes or writes to GitHub. `clean` removes the
- * worktrees of jobs that stopped, after saving their diffs.
+ * A live run needs the issue's "factory" label. It commits the change that passed
+ * the checks, the review and the scans to a new `factory/` branch, pushes it and
+ * opens a PR. A person still reviews and merges it. A dry run stops with a
+ * proposed commit message, PR text and diff, and never commits, pushes or writes
+ * to GitHub. `clean` removes the worktrees of jobs that stopped, after saving
+ * their diffs.
  *
  * Exit codes: 0 passed, 1 needs a human or failed, 2 usage error.
  */
@@ -20,25 +23,29 @@ const { loadRepo, paths } = require('./config');
 const { cleanJob, runJob } = require('./pipeline');
 const { acquireLock, listJobs } = require('./store');
 
-const USAGE = 'usage: factory run <repo> <issue> --dry-run | factory status [--json] | factory clean';
+const USAGE = 'usage: factory run <repo> <issue> [--dry-run] | factory status [--json] | factory clean';
+const PASSED = ['dry-run-passed', 'pr-opened'];
 const cost = job => `${job.costIncomplete ? 'at least ' : ''}$${job.costUsd.toFixed(2)}`;
 
 function run(args) {
   const [name, issue, ...flags] = args;
-  if (!name || !/^[1-9]\d*$/.test(issue || '') || flags.join(' ') !== '--dry-run') {
-    console.error(flags.length === 0 && issue ? `only dry runs are supported, add --dry-run\n${USAGE}` : USAGE);
+  if (!name || !/^[1-9]\d*$/.test(issue || '') || !['', '--dry-run'].includes(flags.join(' '))) {
+    console.error(USAGE);
     return 2;
   }
+  const live = flags.length === 0;
   const repo = loadRepo(name);
   const release = acquireLock(paths().state);
   try {
-    const { job, dir } = runJob({ repo, issueNumber: Number(issue), paths: paths(), log: line => console.log(`[factory] ${line}`) });
+    const { job, dir } = runJob({ repo, issueNumber: Number(issue), paths: paths(), live, log: line => console.log(`[factory] ${line}`) });
     console.log(`\n${job.status}: ${job.repo} #${job.issue} ${job.title}`);
     if (job.reason) console.log(`reason:   ${job.reason}`);
     console.log(`cost:     ${cost(job)} (estimate), retries: gate ${job.retries.gate}, review ${job.retries.review}`);
-    if (job.worktree && job.status !== 'dry-run-passed') console.log(`worktree: ${job.worktree}`);
+    if (job.pushed) console.log(`pushed:   ${job.pushed.branch}`);
+    if (job.pullRequest) console.log(`pr:       ${job.pullRequest.url}`);
+    if (job.worktree && !PASSED.includes(job.status)) console.log(`worktree: ${job.worktree}`);
     console.log(`job:      ${dir}`);
-    return job.status === 'dry-run-passed' ? 0 : 1;
+    return PASSED.includes(job.status) ? 0 : 1;
   } finally {
     release();
   }
@@ -48,7 +55,7 @@ function status(args) {
   const jobs = listJobs(paths().state);
   if (args[0] === '--json') console.log(JSON.stringify(jobs, null, 2));
   else if (jobs.length === 0) console.log('no factory jobs yet');
-  else for (const job of jobs) console.log(`${job.status.padEnd(15)} ${job.stage.padEnd(9)} ${cost(job).padStart(15)}  ${job.repo} #${job.issue} ${job.title}`);
+  else for (const job of jobs) console.log(`${job.status.padEnd(15)} ${job.stage.padEnd(9)} ${cost(job).padStart(15)}  ${job.repo} #${job.issue} ${job.title}${job.pullRequest ? `  ${job.pullRequest.url}` : ''}`);
   return 0;
 }
 

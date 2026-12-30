@@ -251,7 +251,7 @@ staksmith/
 |   |-- log-decision.js       # Per-session decision log
 |   |-- commit-scan/          # Pre-commit scan for secrets and private information
 |   |-- statusline-stoplight/ # Status line renderer
-|   |-- factory/              # Issue-to-change runner, dry run only (maintainer tool)
+|   |-- factory/              # Issue-to-PR runner (maintainer tool)
 |
 |-- manifests/        # Selective-install profiles, modules, and components
 |-- schemas/          # JSON Schemas for hooks, plugin, install manifests, state
@@ -423,21 +423,27 @@ version, so each exception shows up in the diff:
 With the plugin enabled, Claude Code also refuses `git commit --no-verify` and `-n`, and commands
 that change `core.hooksPath`. To turn that off, add `pre:bash:no-verify-block` to `STAKSMITH_DISABLED_HOOKS`.
 
-### Factory (maintainer tool, dry run only)
+### Factory (maintainer tool)
 
-`scripts/factory/` takes a GitHub issue through a build, the repo's own checks and a separate
-review, then stops with a proposed commit message, PR text and diff. It never commits, pushes or
-writes to GitHub. Agent-written code runs in a macOS sandbox, so it only works on macOS.
+`scripts/factory/` takes a GitHub issue through a build, the repo's own checks, the commit scan, a
+separate review and a security review. A live run then commits the exact change that passed to a
+new `factory/<issue>-<title>` branch, pushes it and opens a PR. You still review and merge every
+PR. A dry run stops with a proposed commit message, PR text and diff, and never commits, pushes or
+writes to GitHub. The runner does all git and GitHub work, and the agents never get credentials.
+Agent-written code runs in a macOS sandbox, so it only works on macOS.
 
 ```bash
-node scripts/factory/factory.js run <repo> <issue> --dry-run
-node scripts/factory/factory.js status        # jobs with stage, outcome and estimated cost
+node scripts/factory/factory.js run <repo> <issue>            # live: commit, push, open a PR
+node scripts/factory/factory.js run <repo> <issue> --dry-run  # stop before committing
+node scripts/factory/factory.js status        # jobs with stage, outcome, estimated cost and PR link
 node scripts/factory/factory.js clean         # remove stopped jobs' worktrees, keeping their diffs
 ```
 
-Repos are listed in `scripts/factory/repos.json` (or the file named by `FACTORY_CONFIG`), and the
-issue needs the `factory` label. `scripts/factory/lint-message.js` checks commit and PR text and
-also works on its own.
+Repos are listed in `scripts/factory/repos.json` (or the file named by `FACTORY_CONFIG`). A live
+run needs the issue's `factory` label, whoever wrote it, and refuses an issue that already has a
+factory branch or an open PR. A live job that stops for a person labels the issue `needs-human`
+without commenting. The commit scan needs `gitleaks` and your blocklist, as described above.
+`scripts/factory/lint-message.js` checks commit and PR text and also works on its own.
 
 ---
 

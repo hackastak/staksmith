@@ -1,6 +1,8 @@
 /**
- * One dry-run job: issue -> worktree -> build -> gate -> review -> proposed commit and PR.
- * Stops before any commit, push or PR.
+ * One job: issue -> worktree -> build -> gate -> commit scan -> review -> security
+ * review. A dry run stops there, with a proposed commit, PR text and diff. A live
+ * run commits the exact snapshot that passed, pushes a new branch and opens a PR.
+ * The runner does all git and GitHub work; the agents never have credentials.
  *
  * The agent works in one worktree. Each gate and each review gets its own fresh
  * checkout of a snapshot of it, so nothing the diff leaves out, such as an ignored
@@ -14,17 +16,21 @@ const { spawnSync } = require('child_process');
 
 const { matchesGlob } = require('../lib/match-glob');
 const { runAgent } = require('./agent');
-const { lintCommitMessage, lintPullRequest } = require('./lint-message');
-const { BUILD_SCHEMA, REVIEW_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, hasInvisible, hiddenWords, reviewPrompt, withoutComments } = require('./prompts');
+const { lintCommitMessage, lintCommitRange, lintPullRequest } = require('./lint-message');
+const { BUILD_SCHEMA, REVIEW_SCHEMA, SECURITY_SCHEMA, acceptanceCriteria, buildPrompt, fixPrompt, hasInvisible, hiddenWords, reviewPrompt, securityPrompt, withoutComments } = require('./prompts');
 const { assertAvailable, isInPlace, runSandboxed, toolsDir } = require('./sandbox');
 const { createJob, removeTree, unlockTree } = require('./store');
-const { changedFiles, commonDir, createSource, createWorktree, diff, findWorktree, head, patch, removeWorktree, snapshot } = require('./workspace');
+const { changedFiles, commitTree, commonDir, createSource, createWorktree, diff, findWorktree, head, identity, patch, pushBranch, remoteBranches, removeWorktree, setBranch, snapshot } = require('./workspace');
 
 /** A job's own git repo, in the job's folder. */
 const SOURCE = 'source.git';
 const MAX_RETRIES = { gate: 2, review: 1 };
 const GATE_TIMEOUT_MS = 20 * 60 * 1000;
-const ALWAYS_PROTECTED = ['.github/**', '**/.claude/**', '**/.mcp.json', '**/CLAUDE.md', '**/AGENTS.md', '**/.gitignore', '**/.gitattributes', '**/.gitmodules'];
+const ALWAYS_PROTECTED = ['.github/**', '**/.claude/**', '**/.mcp.json', '**/CLAUDE.md', '**/AGENTS.md', '**/.gitignore', '**/.gitattributes', '**/.gitmodules', '**/.commit-scan.json'];
+const SCAN = path.join(__dirname, '..', 'commit-scan', 'scan.js');
+const SCAN_TIMEOUT_MS = 5 * 60 * 1000;
+/** Security findings that go back to the build. Lower ones are only recorded. */
+const SERIOUS = ['critical', 'high'];
 
 /** Stops the job and leaves the worktree for a person to look at. */
 class NeedsHuman extends Error {}
@@ -60,17 +66,24 @@ function assertLabelCovers(issue, repo, gh) {
   if (hidden.length > 0) throw new Error(`issue #${number} contains text that GitHub doesn't show, such as a link address or a hidden note: "${hidden.join(' ').slice(0, 300)}". ${relabel}`);
 }
 
-function fetchIssue(repo, number, env = process.env) {
-  const gh = args => {
-    const result = spawnSync(env.FACTORY_GH_BIN || 'gh', args, { encoding: 'utf8', timeout: 60000, env });
-    if (result.status !== 0) throw new Error(`cannot read issue #${number}: ${(result.stderr || result.error?.message || '').trim()}`);
-    return JSON.parse(result.stdout);
+/** Run `gh`. Returns its output, parsed when `json` is set. */
+function ghCommand(env, what) {
+  return (args, { input, json = true } = {}) => {
+    const result = spawnSync(env.FACTORY_GH_BIN || 'gh', args, { input, encoding: 'utf8', timeout: 60000, env });
+    if (result.status !== 0) throw new Error(`cannot ${what}: ${(result.stderr || result.error?.message || `exit ${result.status}`).trim()}`);
+    return json ? JSON.parse(result.stdout) : result.stdout.trim();
   };
+}
+
+function fetchIssue(repo, number, env = process.env, { live = false } = {}) {
+  const gh = ghCommand(env, `read issue #${number}`);
   const issue = gh(['issue', 'view', String(number), '-R', repo.github, '--json', 'number,title,body,state,author,labels']);
   if (issue.state !== 'OPEN') throw new Error(`issue #${number} is ${issue.state.toLowerCase()}`);
+  const labeled = issue.labels.some(label => label.name === 'factory');
+  if (live && !labeled) throw new Error(`a live run needs the "factory" label on issue #${number}, whoever wrote it`);
   const owner = repo.github.split('/')[0].toLowerCase();
   if (issue.author.login.toLowerCase() !== owner) {
-    if (!issue.labels.some(label => label.name === 'factory')) {
+    if (!labeled) {
       throw new Error(`issue #${number} was written by ${issue.author.login} and has no "factory" label`);
     }
     // Whoever added the label read the issue on GitHub, which doesn't show these.
@@ -84,12 +97,49 @@ function fetchIssue(repo, number, env = process.env) {
   return issue;
 }
 
-/** Changes a job may not make: CI and gate config, any test that already exists, and nested repos. */
+const branchPrefix = issue => `factory/${issue.number}-`;
+
+/** `factory/<issue>-<short-title>`. The title is cut to safe characters, at a word break. */
+function branchName(issue) {
+  let slug = issue.title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (slug.length > 40) slug = slug.slice(0, 41).replace(/-[^-]*$/, '') || slug.slice(0, 40);
+  return `${branchPrefix(issue)}${slug || 'issue'}`;
+}
+
+/** A live run never starts when the issue already has a factory branch or an open PR. */
+function assertNoOpenWork(repo, issue, env) {
+  const [branch] = remoteBranches(repo.path, branchPrefix(issue));
+  if (branch) throw new Error(`issue #${issue.number} already has the factory branch ${branch}`);
+  const gh = ghCommand(env, 'list open pull requests');
+  const closes = new RegExp(`\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #${issue.number}\\b`, 'i');
+  const open = gh(['pr', 'list', '-R', repo.github, '--state', 'open', '--limit', '500', '--json', 'number,headRefName,body'])
+    .find(pr => pr.headRefName.startsWith(branchPrefix(issue)) || closes.test(pr.body || ''));
+  if (open) throw new Error(`issue #${issue.number} already has the open pull request #${open.number}`);
+}
+
+/**
+ * Changes a job may not make: CI, gate and scan config, nested repos, and any
+ * change to an existing test other than added lines.
+ */
 function protectedChanges(files, repo) {
   const matches = (file, globs) => globs.some(glob => matchesGlob(file, glob));
   return files
-    .filter(file => file.nested || matches(file.path, [...ALWAYS_PROTECTED, ...repo.protected]) || (file.status !== 'A' && matches(file.path, repo.tests)))
+    .filter(file => file.nested || matches(file.path, [...ALWAYS_PROTECTED, ...repo.protected]) || (file.status !== 'A' && !file.addsOnly && matches(file.path, repo.tests)))
     .map(file => `${file.status} ${file.path}`);
+}
+
+/**
+ * Run the shared commit scan in `cwd`. Findings name a file, line and rule, never
+ * the value. A scan that can't finish stops the job.
+ */
+function commitScan(args, { cwd, input, env }) {
+  const result = spawnSync(process.execPath, [SCAN, ...args], {
+    cwd, input, encoding: 'utf8', timeout: SCAN_TIMEOUT_MS, env: { ...env, HOME: env.FACTORY_SCAN_HOME || env.HOME }
+  });
+  const lines = (result.stderr || '').split('\n').map(line => line.replace(/^\[commit-scan\]\s*/, '').trim()).filter(Boolean);
+  if (!result.error && result.status === 0) return [];
+  if (!result.error && result.status === 1) return lines.filter(line => !/^(BLOCKED|note:)/.test(line));
+  throw new NeedsHuman(`the commit scan could not run: ${(lines.join(' ') || result.error?.message || `exit ${result.status}`).slice(0, 500)}`);
 }
 
 /** Run commands in order, stopping at the first failure. */
@@ -139,13 +189,14 @@ function cloneHome(from, to) {
   return to;
 }
 
-function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env }) {
+function runJob({ repo, issueNumber, paths, live = false, log = () => {}, env = process.env }) {
   assertAvailable();
-  const issue = fetchIssue(repo, issueNumber, env);
+  const issue = fetchIssue(repo, issueNumber, env, { live });
   const criteria = acceptanceCriteria(issue);
   log(`#${issue.number} has ${criteria.length} acceptance criteria`);
   commonDir(repo.path); // Fails if the path is wrong, before a job is recorded.
-  const store = createJob(paths.state, { repo: repo.name, issue: issue.number, title: issue.title, dryRun: true });
+  if (live) assertNoOpenWork(repo, issue, env);
+  const store = createJob(paths.state, { repo: repo.name, issue: issue.number, title: issue.title, dryRun: !live });
   const { job } = store;
   const root = path.join(paths.worktrees, job.id);
   fs.mkdirSync(root, { recursive: true });
@@ -228,6 +279,61 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
     if (!results.every(result => result.ok)) throw new NeedsHuman(`main fails its own checks: ${failingOutput(results)[0].slice(0, 500)}`);
   };
 
+  /** Scan the files a commit would record, and the commit and PR text. Any finding stops the job, with no retry. */
+  const scan = (copy, pullRequest) => step('scan', record => {
+    try {
+      const findings = [
+        ...commitScan(['staged'], { cwd: copy.dir, env }),
+        ...commitScan(['text', '-'], { cwd: copy.dir, input: `${pullRequest.title}\n\n${pullRequest.body}`, env }).map(line => `commit or PR ${line}`)
+      ];
+      record.ok = findings.length === 0;
+      store.save({ scan: { ok: record.ok, findings } });
+    } catch (error) {
+      record.ok = false;
+      store.save({ scan: { ok: false, error: error.message } });
+      throw error;
+    }
+    if (!record.ok) throw new NeedsHuman(`the commit scan found ${job.scan.findings.length} problem(s): ${job.scan.findings.join(', ').slice(0, 500)}`);
+  });
+
+  /** Commit the snapshot that passed, push it to a new branch, open the PR and check what GitHub stored. */
+  const publish = (base, { pullRequest, tree }) => step('publish', record => {
+    const branch = branchName(issue);
+    if (!branch.startsWith('factory/')) throw new Error(`refusing to push to ${branch}`);
+    const [taken] = remoteBranches(repo.path, branchPrefix(issue));
+    if (taken) throw new NeedsHuman(`the branch ${taken} appeared during the run, nothing was pushed`);
+    const commit = commitTree(gitDir, base, tree, pullRequest.title, identity(repo.path));
+    setBranch(gitDir, branch, commit);
+    const errors = lintCommitRange(`main..${branch}`, { cwd: gitDir, extraTypes: repo.extraTypes });
+    if (errors.length > 0) throw new NeedsHuman(`a commit failed the message check before the push, nothing was pushed: ${errors.join('; ')}`);
+    store.save({ branch, commit });
+    try {
+      pushBranch(repo.path, gitDir, branch);
+    } catch (error) {
+      throw new NeedsHuman(`the push was rejected, nothing was pushed: ${error.message.slice(0, 500)}`);
+    }
+    store.save({ pushed: { branch, commit } });
+    log(`pushed ${branch}`);
+    let url;
+    try {
+      url = ghCommand(env, 'open the pull request')(
+        ['pr', 'create', '-R', repo.github, '--base', 'main', '--head', branch, '--title', pullRequest.title, '--body-file', '-'],
+        { input: pullRequest.body, json: false }
+      ).split('\n').pop();
+    } catch (error) {
+      throw new NeedsHuman(`${branch} was pushed, but the pull request could not be opened: ${error.message.slice(0, 500)}`);
+    }
+    store.save({ pullRequest: { url } });
+    const opened = ghCommand(env, `read back ${url}`)(['pr', 'view', url, '-R', repo.github, '--json', 'number,url,title,body,headRefName,baseRefName']);
+    const problems = [
+      ...lintPullRequest({ title: opened.title, body: opened.body }, { extraTypes: repo.extraTypes, issue: issue.number }),
+      ...(opened.headRefName === branch && opened.baseRefName === 'main' ? [] : [`it is ${opened.headRefName} into ${opened.baseRefName}`])
+    ];
+    store.save({ pullRequest: { url: opened.url || url, number: opened.number } });
+    record.ok = problems.length === 0;
+    if (!record.ok) throw new NeedsHuman(`${url} is open, but what GitHub stored failed the check: ${problems.join('; ')}`);
+  });
+
   const build = base => {
     let prompt = buildPrompt(issue, repo);
     let resume;
@@ -259,10 +365,25 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
       });
 
       const outcome = gate.problems.length > 0 ? gate : inCleanCopy(base, tree, copy => {
-        const review = agent('review', { cwd: copy.dir, prompt: reviewPrompt(issue, diff(copy, base, tree)), schema: REVIEW_SCHEMA }).data;
-        if (snapshot(copy) !== tree || head(copy) !== base) throw new NeedsHuman('the code changed during review');
+        // The copy's index holds the snapshot and its HEAD the base, so the scan sees exactly what would be committed.
+        scan(copy, gate.pullRequest);
+        const changes = diff(copy, base, tree);
+        const unchanged = () => {
+          if (snapshot(copy) !== tree || head(copy) !== base) throw new NeedsHuman('the code changed during review');
+        };
+        const review = agent('review', { cwd: copy.dir, prompt: reviewPrompt(issue, changes), schema: REVIEW_SCHEMA }).data;
+        unchanged();
         store.save({ criteria: review.criteria });
-        return { kind: 'review', problems: reviewProblems(review, criteria), done: { pullRequest: gate.pullRequest, files, change: patch(copy, base, tree), notes: review.findings } };
+        const done = { pullRequest: gate.pullRequest, files, tree, change: patch(copy, base, tree), notes: review.findings };
+        const problems = reviewProblems(review, criteria);
+        if (problems.length > 0) return { kind: 'review', problems, done };
+        const { findings } = agent('security', { cwd: copy.dir, prompt: securityPrompt(issue, changes), schema: SECURITY_SCHEMA }).data;
+        unchanged();
+        // Lower findings stay in the job record, and never reach the public PR.
+        store.save({ securityNotes: findings.filter(finding => !SERIOUS.includes(finding.severity)) });
+        const serious = findings.filter(finding => SERIOUS.includes(finding.severity))
+          .map(finding => `Security finding (${finding.severity}): ${finding.file}${finding.line ? `:${finding.line}` : ''} ${finding.problem}`);
+        return { kind: 'review', problems: serious, done };
       });
 
       if (outcome.problems.length === 0) return outcome.done;
@@ -283,18 +404,30 @@ function runJob({ repo, issueNumber, paths, log = () => {}, env = process.env })
     cloneHome(cleanHome, agentHome);
     if (repo.setup.length > 0 && !commands('setup', repo.setup, { cwd: work.dir, home: agentHome }).every(r => r.ok)) throw new NeedsHuman('setup failed');
 
-    const { pullRequest, files, change, notes } = build(base);
+    const done = build(base);
+    const { pullRequest, files, tree, change, notes } = done;
     store.write('commit-message.txt', `${pullRequest.title}\n`);
     store.write('pull-request.md', pullRequest.body);
     store.write('change.diff', change);
-    store.save({ status: 'dry-run-passed', stage: 'done', files, reviewNotes: notes });
+    store.save({ files, tree, reviewNotes: notes });
+    if (live) publish(base, done);
+    store.save({ status: live ? 'pr-opened' : 'dry-run-passed', stage: 'done' });
   } catch (error) {
     store.save({ status: error instanceof NeedsHuman ? 'needs-human' : 'failed', reason: error.message });
+    // The reason can quote a finding, so the issue gets a label and no comment.
+    if (live) {
+      try {
+        ghCommand(env, `label issue #${issue.number}`)(['issue', 'edit', String(issue.number), '-R', repo.github, '--add-label', 'needs-human'], { json: false });
+        store.save({ labeled: 'needs-human' });
+      } catch (labelError) {
+        store.save({ labelError: labelError.message });
+      }
+    }
   }
   try {
     for (const home of [cleanHome, agentHome]) for (const dir of [home, toolsDir(home)]) removeTree(dir);
     // A passed job is fully described by its saved diff. Otherwise keep the worktree to look at.
-    if (job.status === 'dry-run-passed' || !work) cleanJob(repo, job, paths, store.file('.'));
+    if (['dry-run-passed', 'pr-opened'].includes(job.status) || !work) cleanJob(repo, job, paths, store.file('.'));
   } catch (error) {
     // The result is already saved, and leftovers must not hide it.
     log(`could not clean up, run "factory clean" later: ${error.message}`);
@@ -328,4 +461,4 @@ function cleanJob(repo, job, paths, jobDir) {
   return true;
 }
 
-module.exports = { cleanJob, matchesGlob, protectedChanges, runCommands, runJob };
+module.exports = { branchName, cleanJob, matchesGlob, protectedChanges, runCommands, runJob };

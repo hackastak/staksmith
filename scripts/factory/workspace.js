@@ -104,15 +104,58 @@ const patch = (workspace, base, tree) => git(workspace, [...DIFF, '--binary', ba
 /**
  * Renames show up as delete plus add, so moving a test counts as removing it.
  * `nested` marks a repo inside the repo, whose files a diff doesn't show.
+ * `addsOnly` marks a changed file whose old lines all survive, in the same mode.
  */
 function changedFiles(workspace, base, tree) {
   const parts = git(workspace, ['diff', '--raw', '--no-renames', '-z', base, tree]).split('\0').filter(Boolean);
+  // Binary files count as "-", which never counts as adding only.
+  const deleted = new Map();
+  for (const entry of git(workspace, ['diff', '--numstat', '--no-renames', '-z', base, tree]).split('\0').filter(Boolean)) {
+    const [, removed, file] = /^(?:\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(entry) || [];
+    if (file !== undefined) deleted.set(file, removed);
+  }
   const files = [];
   for (let i = 0; i < parts.length; i += 2) {
-    const [, mode, , , status] = parts[i].split(' ');
-    files.push({ status, path: parts[i + 1], ...(mode === SUBMODULE && { nested: true }) });
+    const [oldMode, mode, , , status] = parts[i].split(' ');
+    const file = parts[i + 1];
+    const addsOnly = status === 'M' && oldMode.slice(1) === mode && deleted.get(file) === '0';
+    files.push({ status, path: file, ...(mode === SUBMODULE && { nested: true }), ...(addsOnly && { addsOnly: true }) });
   }
   return files;
 }
 
-module.exports = { changedFiles, commonDir, createSource, createWorktree, diff, findWorktree, head, patch, removeWorktree, snapshot };
+/** Record `tree` as one commit on top of `base`, in the job's own repo. `identity` is the user's name and email. */
+function commitTree(source, base, tree, message, identity) {
+  const env = {
+    GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email,
+    GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email
+  };
+  return run([`--git-dir=${source}`, 'commit-tree', tree, '-p', base, '-m', message], env).trim();
+}
+
+/** Move a branch in the job's own repo, so its commits can be listed and pushed by name. */
+const setBranch = (source, branch, commit) => run([`--git-dir=${source}`, 'update-ref', `refs/heads/${branch}`, commit]);
+
+/** The name and email the user commits with in this repo. */
+function identity(repoPath) {
+  const get = key => run(['-C', repoPath, 'config', '--get', key]).trim();
+  return { name: get('user.name'), email: get('user.email') };
+}
+
+/** Branch names on the user's remote that start with `prefix`. */
+function remoteBranches(repoPath, prefix) {
+  return run(['-C', repoPath, 'ls-remote', '--heads', 'origin', `refs/heads/${prefix}*`])
+    .split('\n').filter(Boolean).map(line => line.split('\t')[1].replace(/^refs\/heads\//, ''));
+}
+
+/**
+ * Push one commit from the job's own repo to a new branch on the user's remote.
+ * Never forced: git refuses when the branch exists and isn't an ancestor, and the
+ * caller checks it doesn't exist first.
+ */
+function pushBranch(repoPath, source, branch) {
+  const url = run(['-C', repoPath, 'remote', 'get-url', '--push', 'origin']).trim();
+  run([`--git-dir=${source}`, 'push', '--quiet', url, `refs/heads/${branch}:refs/heads/${branch}`]);
+}
+
+module.exports = { changedFiles, commitTree, commonDir, createSource, createWorktree, diff, findWorktree, head, identity, patch, pushBranch, remoteBranches, removeWorktree, setBranch, snapshot };

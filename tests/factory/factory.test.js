@@ -1,9 +1,10 @@
 /**
- * Tests for the factory dry-run runner.
+ * Tests for the factory runner, in dry-run and live mode.
  *
  * Runs the real CLI against a real git repo with a local origin, with the real
- * sandbox around the checks. `claude` and `gh` are replaced by scripts, so
- * nothing leaves the machine. Needs macOS, as the factory does.
+ * sandbox around the checks and the real commit scan. `claude` and `gh` are
+ * replaced by scripts, so nothing leaves the machine. Needs macOS, as the
+ * factory does.
  *
  * Run with: node tests/factory/factory.test.js
  */
@@ -15,12 +16,13 @@ const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 
 const CLI = path.join(__dirname, '..', '..', 'scripts', 'factory', 'factory.js');
-const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-test-')));
 
 if (process.platform !== 'darwin') {
   console.log('Skipped: the factory only runs on macOS.\n\nPassed: 0\nFailed: 0');
   process.exit(0);
 }
+
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'factory-test-')));
 
 let passed = 0;
 let failed = 0;
@@ -48,15 +50,43 @@ function script(file, body) {
 }
 
 // Plays back one scripted turn per call: write files, run commands, answer.
+// The security review has its own turns, and finds nothing for free by default.
 const claudeScript = dir => `
 const fs = require('fs'), path = require('path'), { execSync } = require('child_process');
-const calls = ${JSON.stringify('DIR/calls.jsonl')};
+const args = process.argv.slice(2);
+const security = args[args.indexOf('--json-schema') + 1].includes('severity');
+const calls = security ? 'DIR/security-calls.jsonl' : 'DIR/calls.jsonl';
 const n = fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\\n').length : 0;
-fs.appendFileSync(calls, JSON.stringify({ args: process.argv.slice(2), prompt: fs.readFileSync(0, 'utf8'), env: process.env, cwd: process.cwd() }) + '\\n');
-const turn = JSON.parse(fs.readFileSync(${JSON.stringify('DIR/turns.json')}, 'utf8'))[n];
+fs.appendFileSync(calls, JSON.stringify({ args, prompt: fs.readFileSync(0, 'utf8'), env: process.env, cwd: process.cwd() }) + '\\n');
+const turn = security
+  ? (JSON.parse(fs.readFileSync('DIR/security.json', 'utf8'))[n] || { out: { findings: [] }, cost: 0 })
+  : JSON.parse(fs.readFileSync('DIR/turns.json', 'utf8'))[n];
 for (const [file, text] of Object.entries(turn.files || {})) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); }
 if (turn.exec) execSync(turn.exec, { stdio: 'ignore' });
 console.log(JSON.stringify({ session_id: turn.session || 's' + n, total_cost_usd: turn.cost ?? 1, is_error: !!turn.error, result: turn.error, structured_output: turn.out }));
+`.replaceAll('DIR', dir);
+
+// Answers the gh commands the runner uses, and logs each one.
+const ghScript = dir => `
+const fs = require('fs');
+const args = process.argv.slice(2);
+const read = name => fs.readFileSync('DIR/' + name, 'utf8');
+const input = args.includes('--body-file') ? fs.readFileSync(0, 'utf8') : '';
+fs.appendFileSync('DIR/gh-calls.jsonl', JSON.stringify({ args, input }) + '\\n');
+const options = JSON.parse(read('gh.json'));
+const [command, action] = args;
+const value = flag => args[args.indexOf(flag) + 1];
+if (command === 'api') console.log(read('history.json'));
+else if (command === 'issue' && action === 'view') console.log(read('issue.json'));
+else if (command === 'issue' && action === 'edit') process.exit(options.labelFails ? 1 : 0);
+else if (command === 'pr' && action === 'list') console.log(JSON.stringify(options.prs || []));
+else if (command === 'pr' && action === 'create') {
+  if (options.createFails) { console.error('GraphQL: something went wrong'); process.exit(1); }
+  fs.writeFileSync('DIR/created.json', JSON.stringify({ number: 1, url: 'https://github.com/me/demo/pull/1', title: value('--title'), body: input, headRefName: value('--head'), baseRefName: value('--base') }));
+  console.log('https://github.com/me/demo/pull/1');
+}
+else if (command === 'pr' && action === 'view') console.log(JSON.stringify({ ...JSON.parse(read('created.json')), ...options.stored }));
+else { console.error('unexpected gh call'); process.exit(1); }
 `.replaceAll('DIR', dir);
 
 const ISSUE = { number: 7, title: 'Add a greeting', body: 'Write hello.txt\n\n- [ ] Says hello', state: 'OPEN', author: { login: 'me' }, labels: [] };
@@ -64,23 +94,38 @@ const DONE = { status: 'done', commit_message: 'feat: add a greeting', pr_summar
 const review = (verdict, findings = [], met = [true]) =>
   ({ out: { verdict, findings, criteria: met.map((ok, i) => ({ number: i + 1, met: ok, evidence: `evidence ${i + 1}` })) } });
 const APPROVE = review('approve');
+const LABELED = { labels: [{ name: 'factory' }] };
+const finding = (severity, problem = 'the handler builds a shell command from input') => ({ severity, file: 'hello.txt', line: 1, problem });
+const securityTurn = (...findings) => ({ out: { findings }, cost: 0 });
+// The blocklist the commit scan uses in these tests. Real terms stay out of the repo.
+const BLOCKED = ['zork', 'corp'].join('');
 const reject = finding => review('reject', [finding]);
 const buildTurn = (files = { 'hello.txt': 'hello\n' }, extra = {}) => ({ files, out: { ...DONE, ...extra } });
 
 let count = 0;
-function setup({ turns = [], issue = {}, gate = [['sh', '-c', 'test ! -e broken.txt']], config = {}, secrets = {}, history = {} }) {
+function setup({ turns = [], security = [], issue = {}, gate = [['sh', '-c', 'test ! -e broken.txt']], config = {}, secrets = {}, history = {}, gh = {}, blocklist = `${BLOCKED}\n`, allowInText = [] }) {
   const dir = path.join(root, `case-${++count}`);
   const repo = path.join(dir, 'repo');
   fs.mkdirSync(repo, { recursive: true });
   git(dir, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
   git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'config', 'user.name', 'Test Owner');
+  git(repo, 'config', 'user.email', 'owner@example.com');
+  git(repo, 'config', 'commit.gpgsign', 'false');
   fs.writeFileSync(path.join(repo, 'old.test.js'), 'old\n');
   fs.writeFileSync(path.join(repo, 'lint.cfg'), 'strict\n');
+  // A reviewed exception for tests whose gate commands, listed in the PR text, name this machine.
+  if (allowInText.length > 0) fs.writeFileSync(path.join(repo, '.commit-scan.json'), JSON.stringify({ allow: allowInText.map(rule => ({ rule, path: 'text', reason: 'test gate commands' })) }));
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'chore: base');
   git(repo, 'remote', 'add', 'origin', path.join(dir, 'origin.git'));
   git(repo, 'push', '-q', 'origin', 'main');
   fs.writeFileSync(path.join(dir, 'turns.json'), JSON.stringify(turns));
+  fs.writeFileSync(path.join(dir, 'security.json'), JSON.stringify(security));
+  fs.writeFileSync(path.join(dir, 'gh.json'), JSON.stringify(gh));
+  const scanHome = path.join(dir, 'scan-home');
+  fs.mkdirSync(path.join(scanHome, '.config', 'staksmith'), { recursive: true });
+  if (blocklist !== null) fs.writeFileSync(path.join(scanHome, '.config', 'staksmith', 'commit-blocklist.txt'), blocklist);
   fs.writeFileSync(path.join(dir, 'issue.json'), JSON.stringify({ ...ISSUE, ...issue }));
   const { edited = null, renamed = [], labeled = ['2026-01-02T00:00:00Z'], shown = { ...ISSUE, ...issue }.body } = history;
   const events = { lastEditedAt: edited, bodyText: shown, labels: { nodes: labeled.map(createdAt => ({ createdAt, label: { name: 'factory' } })) }, renames: { nodes: renamed.map(createdAt => ({ createdAt })) } };
@@ -90,16 +135,17 @@ function setup({ turns = [], issue = {}, gate = [['sh', '-c', 'test ! -e broken.
   }));
   const env = {
     ...process.env, ...secrets, FACTORY_HOME: path.join(dir, 'home'), FACTORY_CONFIG: path.join(dir, 'repos.json'),
+    FACTORY_SCAN_HOME: scanHome,
     FACTORY_CLAUDE_BIN: script(path.join(dir, 'claude'), claudeScript(dir)),
-    FACTORY_GH_BIN: script(path.join(dir, 'gh'), `console.log(require('fs').readFileSync(${JSON.stringify(dir)} + (process.argv[2] === 'api' ? '/history.json' : '/issue.json'), 'utf8'));`)
+    FACTORY_GH_BIN: script(path.join(dir, 'gh'), ghScript(dir))
   };
   const cli = (...args) => spawnSync('node', [CLI, ...args], { env, encoding: 'utf8' });
   const jobs = () => JSON.parse(cli('status', '--json').stdout);
-  const calls = () => {
-    const file = path.join(dir, 'calls.jsonl');
+  const log = name => () => {
+    const file = path.join(dir, name);
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
   };
-  return { dir, repo, cli, jobs, calls };
+  return { dir, repo, origin: path.join(dir, 'origin.git'), cli, jobs, calls: log('calls.jsonl'), securityCalls: log('security-calls.jsonl'), ghCalls: log('gh-calls.jsonl') };
 }
 
 function dryRun(options) {
@@ -111,6 +157,34 @@ function dryRun(options) {
   const [job] = ctx.jobs();
   const read = name => fs.readFileSync(path.join(ctx.dir, 'home', 'jobs', job.id, name), 'utf8');
   return { ...ctx, result, job, read };
+}
+
+function liveRun({ prepare = () => {}, ...options }) {
+  const ctx = setup({ ...options, issue: { ...LABELED, ...options.issue } });
+  prepare(ctx);
+  const main = git(ctx.origin, 'rev-parse', 'main');
+  const localBranches = git(ctx.repo, 'for-each-ref', 'refs/heads');
+  const result = ctx.cli('run', 'demo', '7');
+  assert.strictEqual(git(ctx.origin, 'rev-parse', 'main'), main, 'main never moves');
+  assert.strictEqual(git(ctx.repo, 'for-each-ref', 'refs/heads'), localBranches, 'the user\'s branches are left alone');
+  const [job] = ctx.jobs();
+  const read = name => fs.readFileSync(path.join(ctx.dir, 'home', 'jobs', job.id, name), 'utf8');
+  const branches = () => git(ctx.origin, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/factory');
+  const gh = action => ctx.ghCalls().filter(call => call.args.slice(0, 2).join(' ') === action);
+  return { ...ctx, result, job, read, main, branches, gh };
+}
+
+/** Nothing was committed to the remote, and no PR was opened. */
+function nothingPublished(run) {
+  assert.strictEqual(run.branches(), '');
+  assert.deepStrictEqual(run.gh('pr create'), []);
+}
+
+/** A live job that stops for a person labels the issue and never comments. */
+function labeledForHuman(run) {
+  assert.deepStrictEqual(run.gh('issue edit').map(call => call.args.slice(2)), [['7', '-R', 'me/demo', '--add-label', 'needs-human']]);
+  assert.ok(!run.ghCalls().some(call => call.args.includes('comment') || call.args.includes('--body')), 'no comment is posted');
+  assert.strictEqual(run.job.labeled, 'needs-human');
 }
 
 function needsHuman(run, pattern) {
@@ -212,7 +286,7 @@ test('runs the checks without credentials, the real home folder or other process
     local: 'curl -s -m 3 http://127.0.0.1:1/; test $? -eq 7 && ! nc -z -G 1 127.0.0.1 1 2>/dev/null'
   };
   const gate = Object.values(probes).map(probe => ['sh', '-c', probe]);
-  const run = dryRun({ turns: [buildTurn(), APPROVE], gate, secrets: SECRETS });
+  const run = dryRun({ turns: [buildTurn(), APPROVE], gate, secrets: SECRETS, allowInText: ['home-path'] });
   assert.strictEqual(run.job.status, 'dry-run-passed', run.job.reason);
 });
 
@@ -229,7 +303,7 @@ test('lets only the named checks use localhost, and never a port already in use'
     const reach = host => `nc -z -G 2 ${host} ${port}`;
     assert.strictEqual(spawnSync('sh', ['-c', `${reach('127.0.0.1')} && ${reach(lan)}`]).status, 0, 'the server is up');
     const blocked = ['sh', '-c', `! ${reach('127.0.0.1')} && ! ${reach(lan)}`];
-    const run = dryRun({ turns: [buildTurn(), APPROVE], gate: [denied, blocked], config: { gateWithLocalhost: [own, blocked] } });
+    const run = dryRun({ turns: [buildTurn(), APPROVE], gate: [denied, blocked], config: { gateWithLocalhost: [own, blocked] }, allowInText: ['internal-host'] });
     assert.strictEqual(run.job.status, 'dry-run-passed', run.job.reason);
     assert.match(run.calls()[0].prompt, /You can't run `node/);
   } finally {
@@ -663,6 +737,172 @@ test('a wrong repo path fails before a job is recorded', () => {
   assert.deepStrictEqual(ctx.jobs(), []);
 });
 
+test('runs the commit scan in a dry run, and stops on a finding without a retry', () => {
+  const inFile = dryRun({ turns: [buildTurn({ 'hello.txt': `hello from ${BLOCKED}\n` }), APPROVE] });
+  needsHuman(inFile, /commit scan found 1 problem\(s\): hello\.txt:1 +blocklist/);
+  assert.strictEqual(inFile.calls().length, 1, 'no retry, and no review is paid for');
+  assert.deepStrictEqual(inFile.job.scan, { ok: false, findings: ['hello.txt:1  blocklist'] });
+  assert.ok(!JSON.stringify(inFile.job).includes(BLOCKED), 'the job record never quotes the value');
+  needsHuman(dryRun({ turns: [buildTurn(undefined, { pr_summary: `- Adds a greeting for ${BLOCKED}` }), APPROVE] }), /commit or PR text:\d+ +blocklist/);
+  const clean = dryRun({ turns: [buildTurn(), APPROVE] });
+  assert.deepStrictEqual(clean.job.scan, { ok: true, findings: [] });
+  assert.deepStrictEqual(clean.ghCalls().map(call => call.args.slice(0, 2).join(' ')), ['issue view'], 'a dry run never writes to GitHub');
+});
+
+test('stops when the commit scan cannot run', () => {
+  const run = dryRun({ blocklist: null, turns: [buildTurn(), APPROVE] });
+  needsHuman(run, /commit scan could not run: .*commit-blocklist\.txt does not exist/);
+  assert.strictEqual(run.job.scan.ok, false);
+});
+
+test('sends a critical or high security finding back to the build once, then stops', () => {
+  const fixed = dryRun({ turns: [buildTurn(), APPROVE, buildTurn({ 'hello.txt': 'hi\n' }), APPROVE], security: [securityTurn(finding('high')), securityTurn()] });
+  assert.strictEqual(fixed.job.status, 'dry-run-passed', fixed.job.reason);
+  assert.strictEqual(fixed.job.retries.review, 1);
+  assert.match(fixed.calls()[2].prompt, /Security finding \(high\): hello\.txt:1 the handler builds a shell command/);
+  const [security] = fixed.securityCalls();
+  assert.strictEqual(security.args[security.args.indexOf('--tools') + 1], 'Read,Grep,Glob', 'the security review is read-only');
+  assert.match(security.prompt, /\+hello/);
+  const stuck = dryRun({ turns: [buildTurn(), APPROVE, buildTurn(), APPROVE], security: [securityTurn(finding('critical')), securityTurn(finding('high'))] });
+  needsHuman(stuck, /review rejected it again: Security finding \(high\)/);
+  assert.strictEqual(stuck.calls().length, 4);
+});
+
+test('records a lower security finding and keeps it out of the PR', () => {
+  const run = dryRun({ turns: [buildTurn(), APPROVE], security: [securityTurn(finding('medium', 'no rate limit on greetings'))] });
+  assert.strictEqual(run.job.status, 'dry-run-passed', run.job.reason);
+  assert.deepStrictEqual(run.job.securityNotes, [finding('medium', 'no rate limit on greetings')]);
+  assert.doesNotMatch(run.read('pull-request.md'), /rate limit/);
+});
+
+test('skips the security review when the review already rejected the change', () => {
+  const run = dryRun({ turns: [buildTurn(), reject('a'), buildTurn(), APPROVE] });
+  assert.strictEqual(run.job.status, 'dry-run-passed', run.job.reason);
+  assert.strictEqual(run.securityCalls().length, 1);
+});
+
+test('stops when the change touches the commit scan config', () => {
+  needsHuman(dryRun({ turns: [buildTurn({ 'hello.txt': 'hello\n', '.commit-scan.json': '{"allow":[]}' })] }), /A \.commit-scan\.json/);
+});
+
+test('allows lines added to an existing test, and tells the review to reject weakened ones', () => {
+  const run = dryRun({ turns: [buildTurn({ 'old.test.js': 'old\nnew\n' }), APPROVE] });
+  assert.strictEqual(run.job.status, 'dry-run-passed', run.job.reason);
+  assert.match(run.calls()[1].prompt, /skip, loosen or bypass a test that was already there: always reject/);
+  assert.strictEqual(dryRun({ turns: [buildTurn({ 'old.test.js': 'new\nold\n' }), APPROVE] }).job.status, 'dry-run-passed', 'lines added above count too');
+  needsHuman(dryRun({ turns: [buildTurn({ 'old.test.js': 'changed\n' })] }), /M old\.test\.js/);
+  needsHuman(dryRun({ turns: [buildTurn({ 'old.test.js': 'old\n\u0000\n' })] }), /M old\.test\.js/);
+  needsHuman(dryRun({ turns: [{ ...buildTurn({ 'old.test.js': 'old\nnew\n' }), exec: 'chmod +x old.test.js' }] }), /M old\.test\.js/);
+});
+
+console.log('live mode:');
+
+test('commits the tested snapshot to a new branch, pushes it and opens a PR', () => {
+  const run = liveRun({ turns: [buildTurn(), APPROVE] });
+  assert.strictEqual(run.result.status, 0, run.result.stdout + run.result.stderr);
+  assert.strictEqual(run.job.status, 'pr-opened', run.job.reason);
+  const branch = 'factory/7-add-a-greeting';
+  assert.strictEqual(run.branches(), branch);
+  assert.strictEqual(git(run.origin, 'rev-list', '--count', `main..${branch}`), '1', 'one commit');
+  assert.strictEqual(git(run.origin, 'rev-parse', `${branch}^`), run.main, 'on top of the tested base');
+  assert.strictEqual(git(run.origin, 'rev-parse', `${branch}^{tree}`), run.job.tree, 'exactly the snapshot that passed');
+  assert.strictEqual(git(run.origin, 'log', '-1', '--format=%B', branch), 'feat: add a greeting');
+  assert.strictEqual(git(run.origin, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', branch), 'Test Owner <owner@example.com>|Test Owner <owner@example.com>');
+  const [create] = run.gh('pr create');
+  for (const pair of [['--base', 'main'], ['--head', branch], ['--title', 'feat: add a greeting']]) assert.strictEqual(create.args[create.args.indexOf(pair[0]) + 1], pair[1], pair[0]);
+  assert.strictEqual(create.input, run.read('pull-request.md'));
+  assert.match(create.input, /^Closes #7\n/);
+  assert.strictEqual(run.gh('pr view').length, 1, 'the PR is read back');
+  assert.deepStrictEqual(run.job.pullRequest, { url: 'https://github.com/me/demo/pull/1', number: 1 });
+  assert.deepStrictEqual(run.job.pushed, { branch, commit: git(run.origin, 'rev-parse', branch) });
+  assert.deepStrictEqual(run.job.scan, { ok: true, findings: [] });
+  assert.strictEqual(run.job.dryRun, false);
+  assert.match(run.result.stdout, /pr: +https:\/\/github\.com\/me\/demo\/pull\/1/);
+  assert.match(run.cli('status').stdout, /pr-opened .*demo #7 Add a greeting {2}https:\/\/github\.com\/me\/demo\/pull\/1/);
+  assert.deepStrictEqual(run.gh('issue edit'), [], 'a passing job adds no label');
+  assert.deepStrictEqual(worktrees(run), [], 'a passed job cleans up');
+});
+
+test('a scan finding stops a live job before anything is committed or pushed', () => {
+  const run = liveRun({ turns: [buildTurn({ 'hello.txt': `hello from ${BLOCKED}\n` }), APPROVE] });
+  needsHuman(run, /commit scan found/);
+  nothingPublished(run);
+  labeledForHuman(run);
+  const broken = liveRun({ blocklist: '', turns: [buildTurn(), APPROVE] });
+  needsHuman(broken, /commit scan could not run/);
+  nothingPublished(broken);
+});
+
+test('a live job stops for a person with a label and no comment, and keeps the record when labeling fails', () => {
+  const run = liveRun({ turns: [buildTurn(), reject('a'), buildTurn(), reject('b')] });
+  needsHuman(run, /review rejected it again/);
+  nothingPublished(run);
+  labeledForHuman(run);
+  const unlabeled = liveRun({ gh: { labelFails: true }, turns: [buildTurn({})] });
+  needsHuman(unlabeled, /changed nothing/);
+  assert.match(unlabeled.job.labelError, /cannot label issue #7/);
+});
+
+test('a live run needs the factory label, whoever wrote the issue', () => {
+  const { cli, calls, ghCalls } = setup({ turns: [buildTurn(), APPROVE] });
+  const result = cli('run', 'demo', '7');
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stderr, /live run needs the "factory" label on issue #7, whoever wrote it/);
+  assert.strictEqual(calls().length, 0);
+  assert.ok(!ghCalls().some(call => call.args[0] === 'pr'));
+});
+
+test('refuses a live run before any agent starts when the issue has a factory branch or an open PR', () => {
+  const branched = setup({ issue: LABELED, turns: [buildTurn(), APPROVE] });
+  git(branched.repo, 'push', '-q', 'origin', 'main:refs/heads/factory/7-earlier-try');
+  assert.match(branched.cli('run', 'demo', '7').stderr, /already has the factory branch factory\/7-earlier-try/);
+  assert.strictEqual(branched.calls().length, 0);
+  assert.strictEqual(branched.jobs().length, 0);
+  for (const pr of [{ number: 3, headRefName: 'someone/fix', body: 'Fixes #7' }, { number: 4, headRefName: 'factory/7-other', body: '' }]) {
+    const opened = setup({ issue: LABELED, gh: { prs: [pr] }, turns: [buildTurn(), APPROVE] });
+    assert.match(opened.cli('run', 'demo', '7').stderr, new RegExp(`already has the open pull request #${pr.number}`));
+    assert.strictEqual(opened.calls().length, 0);
+  }
+  const other = setup({ issue: LABELED, gh: { prs: [{ number: 5, headRefName: 'factory/70-x', body: 'Closes #70' }] }, turns: [buildTurn(), APPROVE] });
+  assert.strictEqual(other.cli('run', 'demo', '7').status, 0, 'a PR for another issue is no reason to stop');
+});
+
+test('a rejected push stops the job and records that nothing was pushed', () => {
+  const run = liveRun({ turns: [buildTurn(), APPROVE], prepare: ctx => git(ctx.repo, 'remote', 'set-url', '--push', 'origin', path.join(ctx.dir, 'missing.git')) });
+  needsHuman(run, /push was rejected, nothing was pushed/);
+  assert.strictEqual(run.job.pushed, undefined);
+  nothingPublished(run);
+  labeledForHuman(run);
+});
+
+test('a failed PR creation stops the job and records the pushed branch', () => {
+  const run = liveRun({ gh: { createFails: true }, turns: [buildTurn(), APPROVE] });
+  needsHuman(run, /factory\/7-add-a-greeting was pushed, but the pull request could not be opened/);
+  assert.strictEqual(run.job.pushed.branch, 'factory/7-add-a-greeting');
+  assert.strictEqual(run.branches(), 'factory/7-add-a-greeting');
+  assert.strictEqual(run.job.pullRequest, undefined);
+  labeledForHuman(run);
+});
+
+test('checks the PR text GitHub stored after it opens', () => {
+  const run = liveRun({ gh: { stored: { body: 'Closes #7\n\n🤖 Generated with Claude Code' } }, turns: [buildTurn(), APPROVE] });
+  needsHuman(run, /pull\/1 is open, but what GitHub stored failed the check: body: contains an attribution line/);
+  assert.strictEqual(run.job.pullRequest.url, 'https://github.com/me/demo/pull/1');
+  labeledForHuman(run);
+  needsHuman(liveRun({ gh: { stored: { baseRefName: 'release' } }, turns: [buildTurn(), APPROVE] }), /into release/);
+});
+
+test('names the branch after the issue, with safe characters only', () => {
+  const { branchName } = require('../../scripts/factory/pipeline');
+  assert.strictEqual(branchName({ number: 7, title: 'Add a greeting' }), 'factory/7-add-a-greeting');
+  assert.strictEqual(branchName({ number: 8, title: '../../main; rm -rf ~ `x`' }), 'factory/8-main-rm-rf-x');
+  assert.strictEqual(branchName({ number: 9, title: 'Ünïcode — only 🎉' }), 'factory/9-unicode-only');
+  assert.strictEqual(branchName({ number: 10, title: '🎉🎉' }), 'factory/10-issue');
+  const long = branchName({ number: 11, title: 'Make the dashboard load faster when there are many projects open' });
+  assert.ok(long.length <= 'factory/11-'.length + 40 && !long.endsWith('-'), long);
+  assert.strictEqual(long, 'factory/11-make-the-dashboard-load-faster-when');
+});
+
 console.log('intake and CLI:');
 
 test('finds acceptance criteria written as checkboxes, bullets or numbers', () => {
@@ -751,10 +991,9 @@ test('refuses text in a stranger\'s issue that GitHub does not show', () => {
   assert.strictEqual(attempt({ body }, 'Write hello.txt\n\nSays hello').status, 0, 'the owner wrote their own issue');
 });
 
-test('refuses to run without --dry-run, and rejects bad arguments', () => {
+test('rejects bad arguments', () => {
   const { cli, calls } = setup({});
-  assert.match(cli('run', 'demo', '7').stderr, /add --dry-run/);
-  for (const args of [[], ['nope'], ['run'], ['run', 'demo', 'x', '--dry-run'], ['run', 'demo', '7']]) assert.strictEqual(cli(...args).status, 2, args.join(' '));
+  for (const args of [[], ['nope'], ['run'], ['run', 'demo', 'x', '--dry-run'], ['run', 'demo', '7', '--live'], ['run', 'demo', '7', '--dry-run', '--dry-run']]) assert.strictEqual(cli(...args).status, 2, args.join(' '));
   assert.match(cli('run', 'other', '7', '--dry-run').stderr, /unknown repo/);
   assert.strictEqual(calls().length, 0);
 });

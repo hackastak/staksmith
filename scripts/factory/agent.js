@@ -20,11 +20,12 @@ const DENIED = [
   'Bash(git stash *)', 'Bash(git config *)', 'Bash(gh *)',
   'Read(**/.env)', 'Read(**/.env.*)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(~/.ssh/**)', 'Read(~/.aws/**)'
 ];
-// Only the build loads project settings, for CLAUDE.md. Hooks are off in both: they
+// Only the build loads project settings, for CLAUDE.md. Hooks are off in all of them: they
 // run outside the sandbox, and could call a script the agent has edited.
 const ROLES = {
   build: { tools: 'Bash,Read,Edit,Write,Grep,Glob', sources: 'project', mode: 'acceptEdits', budgetUsd: 5, timeoutMs: 45 * MINUTE },
-  review: { tools: 'Read,Grep,Glob', sources: '', mode: 'dontAsk', budgetUsd: 2, timeoutMs: 15 * MINUTE }
+  review: { tools: 'Read,Grep,Glob', sources: '', mode: 'dontAsk', budgetUsd: 2, timeoutMs: 15 * MINUTE },
+  security: { tools: 'Read,Grep,Glob', sources: '', mode: 'dontAsk', budgetUsd: 2, timeoutMs: 15 * MINUTE }
 };
 
 function findExecutable(name, env) {
