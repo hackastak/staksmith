@@ -102,7 +102,10 @@ const branchPrefix = issue => `factory/${issue.number}-`;
 /** `factory/<issue>-<short-title>`. The title is cut to safe characters, at a word break. */
 function branchName(issue) {
   let slug = issue.title.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  if (slug.length > 40) slug = slug.slice(0, 41).replace(/-[^-]*$/, '') || slug.slice(0, 40);
+  if (slug.length > 40) {
+    const cut = slug.slice(0, 41);
+    slug = cut.includes('-') ? cut.replace(/-[^-]*$/, '') : slug.slice(0, 40);
+  }
   return `${branchPrefix(issue)}${slug || 'issue'}`;
 }
 
@@ -111,7 +114,7 @@ function assertNoOpenWork(repo, issue, env) {
   const [branch] = remoteBranches(repo.path, branchPrefix(issue));
   if (branch) throw new Error(`issue #${issue.number} already has the factory branch ${branch}`);
   const gh = ghCommand(env, 'list open pull requests');
-  const closes = new RegExp(`\\b(close[sd]?|fix(e[sd])?|resolve[sd]?) #${issue.number}\\b`, 'i');
+  const closes = new RegExp(`\\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?\\s+#${issue.number}\\b`, 'i');
   const open = gh(['pr', 'list', '-R', repo.github, '--state', 'open', '--limit', '500', '--json', 'number,headRefName,body'])
     .find(pr => pr.headRefName.startsWith(branchPrefix(issue)) || closes.test(pr.body || ''));
   if (open) throw new Error(`issue #${issue.number} already has the open pull request #${open.number}`);
@@ -138,7 +141,10 @@ function commitScan(args, { cwd, input, env }) {
   });
   const lines = (result.stderr || '').split('\n').map(line => line.replace(/^\[commit-scan\]\s*/, '').trim()).filter(Boolean);
   if (!result.error && result.status === 0) return [];
-  if (!result.error && result.status === 1) return lines.filter(line => !/^(BLOCKED|note:)/.test(line));
+  if (!result.error && result.status === 1) {
+    const findings = lines.filter(line => !/^(BLOCKED|note:)/.test(line));
+    if (findings.length > 0) return findings;
+  }
   throw new NeedsHuman(`the commit scan could not run: ${(lines.join(' ') || result.error?.message || `exit ${result.status}`).slice(0, 500)}`);
 }
 
@@ -195,6 +201,7 @@ function runJob({ repo, issueNumber, paths, live = false, log = () => {}, env = 
   const criteria = acceptanceCriteria(issue);
   log(`#${issue.number} has ${criteria.length} acceptance criteria`);
   commonDir(repo.path); // Fails if the path is wrong, before a job is recorded.
+  const author = live ? identity(repo.path) : null;
   if (live) assertNoOpenWork(repo, issue, env);
   const store = createJob(paths.state, { repo: repo.name, issue: issue.number, title: issue.title, dryRun: !live });
   const { job } = store;
@@ -302,7 +309,7 @@ function runJob({ repo, issueNumber, paths, live = false, log = () => {}, env = 
     if (!branch.startsWith('factory/')) throw new Error(`refusing to push to ${branch}`);
     const [taken] = remoteBranches(repo.path, branchPrefix(issue));
     if (taken) throw new NeedsHuman(`the branch ${taken} appeared during the run, nothing was pushed`);
-    const commit = commitTree(gitDir, base, tree, pullRequest.title, identity(repo.path));
+    const commit = commitTree(gitDir, base, tree, pullRequest.title, author);
     setBranch(gitDir, branch, commit);
     const errors = lintCommitRange(`main..${branch}`, { cwd: gitDir, extraTypes: repo.extraTypes });
     if (errors.length > 0) throw new NeedsHuman(`a commit failed the message check before the push, nothing was pushed: ${errors.join('; ')}`);
@@ -324,7 +331,13 @@ function runJob({ repo, issueNumber, paths, live = false, log = () => {}, env = 
       throw new NeedsHuman(`${branch} was pushed, but the pull request could not be opened: ${error.message.slice(0, 500)}`);
     }
     store.save({ pullRequest: { url } });
-    const opened = ghCommand(env, `read back ${url}`)(['pr', 'view', url, '-R', repo.github, '--json', 'number,url,title,body,headRefName,baseRefName']);
+    let opened;
+    try {
+      opened = ghCommand(env, `read back ${url}`)(['pr', 'view', url, '-R', repo.github, '--json', 'number,url,title,body,headRefName,baseRefName']);
+    } catch (error) {
+      record.ok = false;
+      throw new NeedsHuman(`${url} is open, but could not be read back: ${error.message.slice(0, 500)}`);
+    }
     const problems = [
       ...lintPullRequest({ title: opened.title, body: opened.body }, { extraTypes: repo.extraTypes, issue: issue.number }),
       ...(opened.headRefName === branch && opened.baseRefName === 'main' ? [] : [`it is ${opened.headRefName} into ${opened.baseRefName}`])

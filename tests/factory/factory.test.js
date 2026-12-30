@@ -85,7 +85,10 @@ else if (command === 'pr' && action === 'create') {
   fs.writeFileSync('DIR/created.json', JSON.stringify({ number: 1, url: 'https://github.com/me/demo/pull/1', title: value('--title'), body: input, headRefName: value('--head'), baseRefName: value('--base') }));
   console.log('https://github.com/me/demo/pull/1');
 }
-else if (command === 'pr' && action === 'view') console.log(JSON.stringify({ ...JSON.parse(read('created.json')), ...options.stored }));
+else if (command === 'pr' && action === 'view') {
+  if (options.viewFails) { console.error('HTTP 502: bad gateway'); process.exit(1); }
+  console.log(JSON.stringify({ ...JSON.parse(read('created.json')), ...options.stored }));
+}
 else { console.error('unexpected gh call'); process.exit(1); }
 `.replaceAll('DIR', dir);
 
@@ -858,7 +861,7 @@ test('refuses a live run before any agent starts when the issue has a factory br
   assert.match(branched.cli('run', 'demo', '7').stderr, /already has the factory branch factory\/7-earlier-try/);
   assert.strictEqual(branched.calls().length, 0);
   assert.strictEqual(branched.jobs().length, 0);
-  for (const pr of [{ number: 3, headRefName: 'someone/fix', body: 'Fixes #7' }, { number: 4, headRefName: 'factory/7-other', body: '' }]) {
+  for (const pr of [{ number: 3, headRefName: 'someone/fix', body: 'Fixes #7' }, { number: 6, headRefName: 'someone/colon', body: 'Closes: #7' }, { number: 4, headRefName: 'factory/7-other', body: '' }]) {
     const opened = setup({ issue: LABELED, gh: { prs: [pr] }, turns: [buildTurn(), APPROVE] });
     assert.match(opened.cli('run', 'demo', '7').stderr, new RegExp(`already has the open pull request #${pr.number}`));
     assert.strictEqual(opened.calls().length, 0);
@@ -884,12 +887,26 @@ test('a failed PR creation stops the job and records the pushed branch', () => {
   labeledForHuman(run);
 });
 
+test('fails before recording a job when live mode has no git identity', () => {
+  const ctx = setup({ issue: LABELED, turns: [buildTurn(), APPROVE], secrets: { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+  git(ctx.repo, 'config', '--unset', 'user.name');
+  const result = ctx.cli('run', 'demo', '7');
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stderr, /git failed/);
+  assert.strictEqual(ctx.calls().length, 0);
+  assert.deepStrictEqual(ctx.jobs(), []);
+});
+
 test('checks the PR text GitHub stored after it opens', () => {
   const run = liveRun({ gh: { stored: { body: 'Closes #7\n\n🤖 Generated with Claude Code' } }, turns: [buildTurn(), APPROVE] });
   needsHuman(run, /pull\/1 is open, but what GitHub stored failed the check: body: contains an attribution line/);
   assert.strictEqual(run.job.pullRequest.url, 'https://github.com/me/demo/pull/1');
   labeledForHuman(run);
   needsHuman(liveRun({ gh: { stored: { baseRefName: 'release' } }, turns: [buildTurn(), APPROVE] }), /into release/);
+  const unreadable = liveRun({ gh: { viewFails: true }, turns: [buildTurn(), APPROVE] });
+  needsHuman(unreadable, /pull\/1 is open, but could not be read back: cannot read back/);
+  assert.strictEqual(unreadable.job.pullRequest.url, 'https://github.com/me/demo/pull/1');
+  labeledForHuman(unreadable);
 });
 
 test('names the branch after the issue, with safe characters only', () => {
@@ -901,6 +918,8 @@ test('names the branch after the issue, with safe characters only', () => {
   const long = branchName({ number: 11, title: 'Make the dashboard load faster when there are many projects open' });
   assert.ok(long.length <= 'factory/11-'.length + 40 && !long.endsWith('-'), long);
   assert.strictEqual(long, 'factory/11-make-the-dashboard-load-faster-when');
+  const unbroken = branchName({ number: 12, title: 'a'.repeat(50) });
+  assert.strictEqual(unbroken, `factory/12-${'a'.repeat(40)}`);
 });
 
 console.log('intake and CLI:');
