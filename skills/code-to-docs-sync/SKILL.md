@@ -32,7 +32,7 @@ Code-to-Docs Sync monitors your repositories for documentation drift - when code
 
 1. **Detect Drift Phase**: Scan docs and code for inconsistencies
 2. **Analyze Drift Phase**: AI-powered analysis of what changed and why
-3. **Sync Docs Phase**: Apply approved fixes, preserving manual content
+3. **Sync Docs Phase**: Write the auto-fixable changes, skipping items without a real fix
 
 ## Configuration
 
@@ -55,7 +55,7 @@ Edit `config.json` to customize behavior:
 - `repos_root`: Directories to scan for repositories
 - `watch_files`: Documentation files to monitor (supports globs)
 - `ignore_repos`: Repositories to skip
-- `auto_commit`: Auto-commit fixes (default: false, requires approval)
+- `auto_commit`: Auto-commit fixes (default: false, fixes are written but left uncommitted)
 - `staleness_threshold_days`: Flag docs not updated in N days
 
 ## Usage
@@ -70,9 +70,11 @@ cd ~/Developer/Staksmith/skills/code-to-docs-sync
 # Analyze detected drift
 ./scripts/analyze-drift.sh
 
-# Apply fixes (interactive)
+# Apply fixes (writes files without asking)
 ./scripts/sync-docs.sh
 ```
+
+`sync-docs.sh` doesn't prompt. Before running it, review the items with `auto_fixable: true` in `drift-analysis.json`, and commit your own doc edits. Items without a real fix, such as `missing` ones, are skipped and need a manual edit.
 
 ### Integration with Git Hooks
 
@@ -212,10 +214,11 @@ Saved to `~/.claude/homunculus/code-to-docs-sync/drift-report.json`:
 
 ### Fix Preview
 
-Before applying changes, generates side-by-side diff showing:
-- Current documentation state
-- Proposed changes
-- Rationale for each change
+`analyze-drift.sh` saves `drift-analysis.json` next to the drift report. Review it before running `sync-docs.sh`. Each item includes:
+- `current_content`: current documentation state
+- `proposed_content`: proposed changes, or a placeholder when `has_fix` is false
+- `rationale`: reason for the change
+- `auto_fixable`: whether `sync-docs.sh` will write it
 
 ## Tuning Tips
 
@@ -262,7 +265,7 @@ ROUTE_PATTERN="src/routes/**/*.ts"
 
 **Issue**: Proposed fixes are incorrect
 
-**Solution**: Review and reject fixes. The skill learns from feedback (future enhancement).
+**Solution**: Set `auto_fixable` to `false` in `drift-analysis.json` for any fix you don't want, before running `sync-docs.sh`. The skill learns from feedback (future enhancement).
 
 ## Dependencies
 
@@ -328,9 +331,7 @@ git commit -m "docs: sync tech stack with package.json
 
 - Update framework name
 - Add new dependencies
-- Remove deprecated tools
-
-Co-Authored-By: Claude Sonnet 4.5 <noreply@anthropic.com>"
+- Remove deprecated tools"
 ```
 
 ### Pre-commit Hook
