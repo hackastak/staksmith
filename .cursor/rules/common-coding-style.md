@@ -40,6 +40,13 @@ ALWAYS validate at system boundaries:
 - Fail fast with clear error messages
 - Never trust external data (API responses, user input, file content)
 
+## Surgical Changes
+
+Touch only what the task needs:
+- Leave nearby code, comments, and formatting alone, even if you would write them differently
+- Every changed line must trace back to the request. If it does not, revert it
+- Report unrelated problems. Do not fix them
+
 ## Code Quality Checklist
 
 Before marking work complete:

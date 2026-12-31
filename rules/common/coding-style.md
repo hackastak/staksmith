@@ -84,6 +84,13 @@ Serialize only when one shared writer is a real invariant. Enforce that with a l
 
 This covers code and agents. Parallel workers get their own worktree or branch. See [agents.md](./agents.md).
 
+## Surgical Changes
+
+Touch only what the task needs:
+- Leave nearby code, comments, and formatting alone, even if you would write them differently
+- Every changed line must trace back to the request. If it does not, revert it
+- Report unrelated problems. Do not fix them
+
 ## Code Quality Checklist
 
 Before marking work complete:
