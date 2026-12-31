@@ -136,9 +136,10 @@ EOF
     analysis_results=$(echo "$analysis_results" | jq ". += [$analysis]")
 done
 
-# Save analysis results
+# Save analysis results with an explicit schema version so sync-docs can reject stale caches
 analysis_file="$CACHE_PATH/drift-analysis.json"
-echo "$analysis_results" | jq '.' > "$analysis_file"
+analysis_document=$(jq -n --argjson items "$analysis_results" '{schema_version: 2, items: $items}')
+echo "$analysis_document" | jq '.' > "$analysis_file"
 
 analyzed_count=$(echo "$analysis_results" | jq 'length')
 auto_fixable_count=$(echo "$analysis_results" | jq '[.[] | select(.auto_fixable == true)] | length')
@@ -150,4 +151,4 @@ echo "Auto-fixable: $auto_fixable_count" >&2
 echo "Analysis saved: $analysis_file" >&2
 
 # Output analysis
-echo "$analysis_results" | jq '.'
+echo "$analysis_document" | jq '.'

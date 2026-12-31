@@ -147,14 +147,15 @@ test('analyze-drift escapes tricky doc content into valid JSON and proposes a sw
   assert.strictEqual(res.status, 0, `analyze exit 0; stderr: ${res.stderr}`);
 
   const analysis = JSON.parse(res.stdout); // throws if escaping is broken
-  assert.strictEqual(analysis.length, 1);
-  const current = analysis[0].current_content;
+  assert.strictEqual(analysis.schema_version, 2);
+  assert.strictEqual(analysis.items.length, 1);
+  const current = analysis.items[0].current_content;
   assert.ok(current.includes('"Express.js"'), 'quotes round-trip');
   assert.ok(current.includes('\\backslashes\\'), 'backslashes round-trip');
   assert.ok(current.includes('$VARS'), 'dollar-vars are literal');
   assert.ok(current.includes('`backticks`'), 'backticks are literal');
 
-  const proposed = analysis[0].proposed_content;
+  const proposed = analysis.items[0].proposed_content;
   assert.ok(proposed.includes('Fastify'), 'fix swaps in Fastify');
   assert.ok(!proposed.includes('Express'), 'fix removes Express');
   assert.ok(fs.existsSync(path.join(skill.cacheDir, 'drift-analysis.json')), 'analysis cached');
@@ -224,15 +225,16 @@ for (const { name, file, type, docs } of noFixCases) {
 
     assert.strictEqual(fs.readFileSync(path.join(repo, file), 'utf8'), before, 'doc unchanged');
     assert.deepStrictEqual(fs.readdirSync(repo), filesBefore, 'no backup left behind');
-    assert.strictEqual(analysis.length, 1);
-    assert.strictEqual(analysis[0].drift_type, type);
-    assert.strictEqual(analysis[0].auto_fixable, false, 'no real fix -> not auto-fixable');
+    assert.strictEqual(analysis.schema_version, 2);
+    assert.strictEqual(analysis.items.length, 1);
+    assert.strictEqual(analysis.items[0].drift_type, type);
+    assert.strictEqual(analysis.items[0].auto_fixable, false, 'no real fix -> not auto-fixable');
     assert.strictEqual(summary.applied, 0);
     assert.strictEqual(summary.skipped, 1);
   });
 }
 
-test('sync-docs skips a placeholder in an analysis cached before has_fix existed', () => {
+test('sync-docs rejects an analysis cached before the current schema existed', () => {
   const skill = stage();
   const claude = '# Theta\n\nHand-written notes.\n';
   const repo = repoWith(skill, 'theta', { claude });
@@ -249,8 +251,8 @@ test('sync-docs skips a placeholder in an analysis cached before has_fix existed
   }]));
 
   const res = skill.run('sync-docs.sh');
-  assert.strictEqual(res.status, 0, `sync exit 0; stderr: ${res.stderr}`);
-  assert.strictEqual(JSON.parse(res.stdout).skipped, 1);
+  assert.notStrictEqual(res.status, 0, 'sync rejects stale analysis');
+  assert.match(res.stderr, /older or unsupported format/);
   assert.strictEqual(fs.readFileSync(filePath, 'utf8'), claude, 'doc unchanged');
 });
 

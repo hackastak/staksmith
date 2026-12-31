@@ -74,7 +74,7 @@ cd ~/Developer/Staksmith/skills/code-to-docs-sync
 ./scripts/sync-docs.sh
 ```
 
-`sync-docs.sh` doesn't prompt. Before running it, review the items with `auto_fixable: true` in `drift-analysis.json`, and commit your own doc edits. Items without a real fix, such as `missing` ones, are skipped and need a manual edit.
+`sync-docs.sh` doesn't prompt. Before running it, review the items with `auto_fixable: true` in `drift-analysis.json`, and commit your own doc edits. Items without a real fix, such as `missing` ones, are skipped and need a manual edit. If the analysis cache uses an older schema, syncing stops and asks you to rerun `analyze-drift.sh`.
 
 ### Integration with Git Hooks
 
@@ -214,7 +214,7 @@ Saved to `~/.claude/homunculus/code-to-docs-sync/drift-report.json`:
 
 ### Fix Preview
 
-`analyze-drift.sh` saves `drift-analysis.json` next to the drift report. Review it before running `sync-docs.sh`. Each item includes:
+`analyze-drift.sh` saves a versioned `drift-analysis.json` next to the drift report. Review it before running `sync-docs.sh`. The file contains `schema_version: 2` and an `items` array; each item includes:
 - `current_content`: current documentation state
 - `proposed_content`: proposed changes, or a placeholder when `has_fix` is false
 - `rationale`: reason for the change
