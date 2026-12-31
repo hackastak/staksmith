@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # sync-docs.sh - Phase 3: Apply documentation fixes
-# Executes approved changes to sync docs with code
+# Writes auto-fixable changes without prompting; skips items without a real fix
 
 set -euo pipefail
 
@@ -51,7 +51,8 @@ for i in $(seq 0 $((item_count - 1))); do
     drift_type=$(echo "$item" | jq -r '.drift_type')
     proposed_content=$(echo "$item" | jq -r '.proposed_content')
     rationale=$(echo "$item" | jq -r '.rationale')
-    auto_fixable=$(echo "$item" | jq -r '.auto_fixable')
+    # Requiring has_fix also skips placeholders in an analysis cached by an older version
+    auto_fixable=$(echo "$item" | jq -r '.auto_fixable == true and .has_fix == true')
 
     echo "[$((i + 1))/$item_count] $repo/$file" >&2
     echo "  Type: $drift_type" >&2
@@ -60,13 +61,6 @@ for i in $(seq 0 $((item_count - 1))); do
     # Skip if not auto-fixable
     if [[ "$auto_fixable" != "true" ]]; then
         echo "  Status: SKIPPED (manual review required)" >&2
-        skipped=$((skipped + 1))
-        continue
-    fi
-
-    # Skip if proposed content is a placeholder comment
-    if [[ "$proposed_content" == *"Manual review"* || "$proposed_content" == *"to be determined"* ]]; then
-        echo "  Status: SKIPPED (needs AI analysis)" >&2
         skipped=$((skipped + 1))
         continue
     fi
@@ -115,9 +109,7 @@ for i in $(seq 0 $((item_count - 1))); do
 
                 commit_message="docs: sync $file with codebase
 
-$rationale
-
-Co-Authored-By: Claude Sonnet 4.5 <noreply@anthropic.com>"
+$rationale"
 
                 if git commit -m "$commit_message" 2>/dev/null; then
                     echo "  Status: ✓ COMMITTED" >&2

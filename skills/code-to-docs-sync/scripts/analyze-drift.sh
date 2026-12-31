@@ -84,6 +84,7 @@ for i in $(seq 0 $((drift_count - 1))); do
     # Generate analysis based on drift type
     proposed_fix=""
     rationale=""
+    has_fix=false  # true only when proposed_fix is a real edit, not a placeholder
 
     case "$drift_type" in
         "stale")
@@ -96,6 +97,9 @@ for i in $(seq 0 $((drift_count - 1))); do
             if [[ "$details" == *"Express"*"Fastify"* ]]; then
                 rationale="README mentions Express but package.json uses Fastify. Update framework reference."
                 proposed_fix=$(echo "$current_content" | sed 's/Express\.js/Fastify/g' | sed 's/Express/Fastify/g')
+                if [[ "$proposed_fix" != "$current_content" ]]; then
+                    has_fix=true
+                fi
             else
                 rationale="Documentation is outdated. $details"
                 proposed_fix="<!-- Specific fix to be determined by AI -->"
@@ -123,7 +127,8 @@ for i in $(seq 0 $((drift_count - 1))); do
   "current_content": $(echo "$current_content" | jq -Rs .),
   "proposed_content": $(echo "$proposed_fix" | jq -Rs .),
   "rationale": "$rationale",
-  "auto_fixable": $(echo "$drift_item" | jq '.auto_fixable')
+  "has_fix": $has_fix,
+  "auto_fixable": $(echo "$drift_item" | jq --argjson has_fix "$has_fix" '.auto_fixable == true and $has_fix')
 }
 EOF
 )

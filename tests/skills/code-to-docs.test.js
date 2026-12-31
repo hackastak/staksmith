@@ -22,6 +22,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { stageSkill, initRepo, writeFile, makeTempDir, createRunner } = require('./lib/skill-test-utils');
 
 const { test, done } = createRunner('Testing code-to-docs-sync scripts');
@@ -179,6 +180,105 @@ test('sync-docs applies an auto-fixable fix in place and counts it without commi
   const after = fs.readFileSync(readme, 'utf8');
   assert.ok(after.includes('Fastify'), 'file rewritten to the Fastify version');
   assert.ok(!after.includes('Express'), 'Express removed from the file');
+});
+
+/** Run all three phases and return the parsed analysis and sync summary. */
+function runAll(skill) {
+  assert.strictEqual(skill.run('detect-drift.sh').status, 1, 'drift detected');
+  const analyze = skill.run('analyze-drift.sh');
+  assert.strictEqual(analyze.status, 0, `analyze exit 0; stderr: ${analyze.stderr}`);
+  const sync = skill.run('sync-docs.sh');
+  assert.strictEqual(sync.status, 0, `sync exit 0; stderr: ${sync.stderr}`);
+  return { analysis: JSON.parse(analyze.stdout), summary: JSON.parse(sync.stdout) };
+}
+
+const noFixCases = [
+  {
+    name: 'a "missing" item',
+    file: 'CLAUDE.md',
+    type: 'missing',
+    docs: { pkg: { scripts: { test: 'node test.js' } }, claude: '# Eta\n\nHand-written notes.\n\n' },
+  },
+  {
+    name: 'an "outdated" item with no specific fix',
+    file: 'README.md',
+    type: 'outdated',
+    docs: { pkg: { dependencies: { react: '^18' } }, readme: '# Eta\n\nBuilt with Vue.\n\n' },
+  },
+  {
+    name: 'an "outdated" item whose swap changes nothing',
+    file: 'README.md',
+    type: 'outdated',
+    docs: { pkg: { dependencies: { fastify: '^4' } }, readme: '# Eta\n\nBuilt with express.\n\n' },
+  },
+];
+
+for (const { name, file, type, docs } of noFixCases) {
+  test(`all three phases leave the doc unchanged for ${name}`, () => {
+    const skill = stage();
+    const repo = repoWith(skill, 'eta', docs);
+    const before = fs.readFileSync(path.join(repo, file), 'utf8');
+    const filesBefore = fs.readdirSync(repo);
+
+    const { analysis, summary } = runAll(skill);
+
+    assert.strictEqual(fs.readFileSync(path.join(repo, file), 'utf8'), before, 'doc unchanged');
+    assert.deepStrictEqual(fs.readdirSync(repo), filesBefore, 'no backup left behind');
+    assert.strictEqual(analysis.length, 1);
+    assert.strictEqual(analysis[0].drift_type, type);
+    assert.strictEqual(analysis[0].auto_fixable, false, 'no real fix -> not auto-fixable');
+    assert.strictEqual(summary.applied, 0);
+    assert.strictEqual(summary.skipped, 1);
+  });
+}
+
+test('sync-docs skips a placeholder in an analysis cached before has_fix existed', () => {
+  const skill = stage();
+  const claude = '# Theta\n\nHand-written notes.\n';
+  const repo = repoWith(skill, 'theta', { claude });
+  const filePath = path.join(repo, 'CLAUDE.md');
+  writeFile(path.join(skill.cacheDir, 'drift-analysis.json'), JSON.stringify([{
+    repo: 'theta',
+    file: 'CLAUDE.md',
+    file_path: filePath,
+    drift_type: 'missing',
+    current_content: claude,
+    proposed_content: '<!-- Add missing documentation -->\n',
+    rationale: 'Missing docs',
+    auto_fixable: true,
+  }]));
+
+  const res = skill.run('sync-docs.sh');
+  assert.strictEqual(res.status, 0, `sync exit 0; stderr: ${res.stderr}`);
+  assert.strictEqual(JSON.parse(res.stdout).skipped, 1);
+  assert.strictEqual(fs.readFileSync(filePath, 'utf8'), claude, 'doc unchanged');
+});
+
+test('sync-docs applies a real fix to a doc that mentions placeholder wording', () => {
+  const skill = stage();
+  const repo = repoWith(skill, 'iota', {
+    pkg: { dependencies: { fastify: '^4' } },
+    readme: '# Iota\n\nBuilt with Express. Manual review of releases, date to be determined.\n',
+  });
+
+  assert.strictEqual(runAll(skill).summary.applied, 1);
+  assert.match(fs.readFileSync(path.join(repo, 'README.md'), 'utf8'), /Built with Fastify\./);
+});
+
+test('sync-docs auto-commit message has no attribution line', () => {
+  const skill = stage({ auto_commit: true });
+  const repo = repoWith(skill, 'kappa', {
+    pkg: { dependencies: { fastify: '^4' } },
+    readme: '# Kappa\n\nBuilt with Express.\n',
+  });
+
+  skill.run('detect-drift.sh');
+  skill.run('analyze-drift.sh');
+  assert.strictEqual(skill.run('sync-docs.sh').status, 0);
+
+  const message = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%B'], { encoding: 'utf8' });
+  assert.match(message, /^docs: sync README\.md with codebase\n\nREADME mentions Express/);
+  assert.doesNotMatch(message, /Co-Authored-By/i);
 });
 
 done();
