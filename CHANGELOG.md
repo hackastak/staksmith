@@ -13,6 +13,7 @@
 - **GitHub-tracked vault projects**: `setup-hackastak` defines how a vault project records that its backlog is GitHub Issues, with a `resolve-tracker.sh` script and an overview-note template.
 - **Status line fix**: looking up the current PR uses far fewer GitHub requests, runs one lookup at a time, and still finds fork and closed PRs.
 - **`code-to-docs-sync` fix**: `sync-docs.sh` no longer replaces a doc with a placeholder comment; items without a real fix are skipped. The skill now says the script writes without asking, and auto-commits have no `Co-Authored-By` line.
+- **`code-to-docs-sync` cache guard**: analysis results now carry a schema version, and `sync-docs.sh` rejects stale caches instead of silently skipping legacy entries.
 - **Installer fix**: `install.sh` is now executable, so `./install.sh` works as documented.
 - **Lint**: `npm run lint` passes again. Broken nested code blocks in `package-product` and `product-pipeline` are fixed.
 - **Docs**: corrected against the code across the repo. The main fixes: removed skills and commands are no longer listed, rules are copied as whole directories so files don't overwrite each other, hook examples use matchers and exit codes that work, and the npm package is described as not published yet. `CUSTOM_SKILLS.md` gains `book-notes`, `digest`, `project-triage` and `reflect`. This changelog gains entries that were missing from 1.0.1 to 1.0.6.

@@ -24,9 +24,15 @@ if [[ ! -f "$ANALYSIS_FILE" ]]; then
     exit 1
 fi
 
-# Load analysis results
+# Load and validate analysis results before applying any changes
 analysis_data=$(cat "$ANALYSIS_FILE")
-item_count=$(echo "$analysis_data" | jq 'length')
+analysis_schema_version=$(echo "$analysis_data" | jq -r 'if type == "object" then (.schema_version // empty) else empty end')
+if [[ "$analysis_schema_version" != "2" ]]; then
+    echo "Error: drift-analysis.json uses an older or unsupported format. Run analyze-drift.sh again before syncing." >&2
+    exit 1
+fi
+
+item_count=$(echo "$analysis_data" | jq '.items | length')
 
 if [[ $item_count -eq 0 ]]; then
     echo "No drift items to sync." >&2
@@ -44,14 +50,13 @@ errors=0
 
 # Process each analysis item
 for i in $(seq 0 $((item_count - 1))); do
-    item=$(echo "$analysis_data" | jq ".[$i]")
+    item=$(echo "$analysis_data" | jq ".items[$i]")
     repo=$(echo "$item" | jq -r '.repo')
     file=$(echo "$item" | jq -r '.file')
     file_path=$(echo "$item" | jq -r '.file_path')
     drift_type=$(echo "$item" | jq -r '.drift_type')
     proposed_content=$(echo "$item" | jq -r '.proposed_content')
     rationale=$(echo "$item" | jq -r '.rationale')
-    # Requiring has_fix also skips placeholders in an analysis cached by an older version
     auto_fixable=$(echo "$item" | jq -r '.auto_fixable == true and .has_fix == true')
 
     echo "[$((i + 1))/$item_count] $repo/$file" >&2
